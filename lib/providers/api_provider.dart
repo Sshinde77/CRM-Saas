@@ -79,7 +79,9 @@ class ApiProvider extends ChangeNotifier {
     }
   }
 
-  Future<int> sendPhoneOtp({required String phone}) async {
+  Future<({String detail, int resendAfter})> sendPhoneOtp({
+    required String phone,
+  }) async {
     _setLoading(true);
     _errorMessage = null;
     try {

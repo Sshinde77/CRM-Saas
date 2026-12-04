@@ -10,12 +10,14 @@ import '../shared/role_home_screen.dart';
 class PhoneOtpScreen extends StatefulWidget {
   final String phone;
   final int resendAfter;
+  final String? detail;
   final ApiProvider apiProvider;
 
   const PhoneOtpScreen({
     super.key,
     required this.phone,
     required this.resendAfter,
+    this.detail,
     required this.apiProvider,
   });
 
@@ -90,11 +92,13 @@ class _PhoneOtpScreenState extends State<PhoneOtpScreen> {
     if (_secondsRemaining > 0 || _isLoading) return;
     setState(() => _isLoading = true);
     try {
-      final wait = await widget.apiProvider.sendPhoneOtp(phone: widget.phone);
+      final result = await widget.apiProvider.sendPhoneOtp(
+        phone: widget.phone,
+      );
       if (!mounted) return;
-      setState(() => _secondsRemaining = wait);
+      setState(() => _secondsRemaining = result.resendAfter);
       _startTimer();
-      _showMessage('If this number is registered, an OTP has been sent.');
+      _showMessage(result.detail);
     } on ApiException catch (error) {
       if (mounted) _showMessage(error.message);
     } catch (error) {
@@ -149,7 +153,8 @@ class _PhoneOtpScreenState extends State<PhoneOtpScreen> {
                       ),
                       const SizedBox(height: 8),
                       Text(
-                        'If this number is registered, an OTP was sent to +91 ${widget.phone}.',
+                        widget.detail ??
+                            'If this number is registered, an OTP was sent to +91 ${widget.phone}.',
                         textAlign: TextAlign.center,
                         style: const TextStyle(color: AppColors.textSecondary),
                       ),
@@ -160,6 +165,7 @@ class _PhoneOtpScreenState extends State<PhoneOtpScreen> {
                         keyboardType: TextInputType.number,
                         textAlign: TextAlign.center,
                         maxLength: 6,
+                        autofillHints: const [AutofillHints.oneTimeCode],
                         style: const TextStyle(
                           fontSize: 24,
                           letterSpacing: 10,
@@ -170,6 +176,9 @@ class _PhoneOtpScreenState extends State<PhoneOtpScreen> {
                           hintText: '------',
                           border: OutlineInputBorder(),
                         ),
+                        onChanged: (value) {
+                          if (value.length == 6) _verify();
+                        },
                         onSubmitted: (_) => _verify(),
                       ),
                       const SizedBox(height: 20),

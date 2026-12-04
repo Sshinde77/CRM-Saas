@@ -177,7 +177,9 @@ class ApiService {
     return _saveLoginResponse(response);
   }
 
-  Future<int> sendPhoneOtp({required String phone}) async {
+  Future<({String detail, int resendAfter})> sendPhoneOtp({
+    required String phone,
+  }) async {
     final response = await _send(
       method: 'POST',
       endpoint: ApiEndpoints.authPhoneSendOtp,
@@ -189,9 +191,14 @@ class ApiService {
       response.body.trim(),
       fallbackMessage: 'Invalid OTP response.',
     );
-    final resendAfter = decoded['resend_after'];
-    if (resendAfter is num) return resendAfter.toInt();
-    return int.tryParse(resendAfter?.toString() ?? '') ?? 30;
+    final resendAfterRaw = decoded['resend_after'];
+    final resendAfter = resendAfterRaw is num
+        ? resendAfterRaw.toInt()
+        : int.tryParse(resendAfterRaw?.toString() ?? '') ?? 30;
+    final detail = decoded['detail'] is String
+        ? decoded['detail'] as String
+        : 'If this number is registered, an OTP has been sent.';
+    return (detail: detail, resendAfter: resendAfter);
   }
 
   Future<AuthSession> verifyPhoneOtp({

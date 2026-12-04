@@ -150,13 +150,14 @@ class _LoginScreenState extends State<LoginScreen> {
     setState(() => _isLoading = true);
     try {
       final apiProvider = ApiProviderScope.of(context);
-      final resendAfter = await apiProvider.sendPhoneOtp(phone: phone);
+      final result = await apiProvider.sendPhoneOtp(phone: phone);
       if (!mounted) return;
       await Navigator.of(context).push(
         MaterialPageRoute(
           builder: (_) => PhoneOtpScreen(
             phone: phone,
-            resendAfter: resendAfter,
+            resendAfter: result.resendAfter,
+            detail: result.detail,
             apiProvider: apiProvider,
           ),
         ),
@@ -168,6 +169,19 @@ class _LoginScreenState extends State<LoginScreen> {
           _phoneLoginUnavailable = true;
           _isPhoneTab = false;
         });
+      } else if (error.statusCode == 502) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text(
+              'Phone login is temporarily unavailable. Please use email login.',
+            ),
+            action: SnackBarAction(
+              label: 'Email',
+              onPressed: () => setState(() => _isPhoneTab = false),
+            ),
+          ),
+        );
+        return;
       }
       ScaffoldMessenger.of(
         context,
