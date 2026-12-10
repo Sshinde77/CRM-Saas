@@ -184,7 +184,7 @@ class _PaymentCollectionScreenState extends State<PaymentCollectionScreen> {
         paymentProofUrl = uploadedProof.url ?? uploadedProof.fileId;
       }
 
-      await provider.recordCustomerCollection(
+      final collectionResult = await provider.recordCustomerCollection(
         customerId: _selectedCustomer!.id.toString(),
         amount: _amountCollected,
         paymentMethod: _paymentMode,
@@ -194,8 +194,19 @@ class _PaymentCollectionScreenState extends State<PaymentCollectionScreen> {
         paymentProofUrl: paymentProofUrl,
       );
       if (!mounted) return;
+      final collectionStatus =
+          (collectionResult['status'] ?? '').toString().toLowerCase();
+      final isAwaitingApproval = collectionStatus == 'awaiting_approval' ||
+          collectionStatus == 'pending' ||
+          collectionStatus == 'submitted';
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Collection recorded successfully.')),
+        SnackBar(
+          content: Text(
+            isAwaitingApproval
+                ? 'Collection submitted. It is awaiting approval; the customer\'s receipt will be sent after approval.'
+                : 'Collection recorded successfully.',
+          ),
+        ),
       );
       Navigator.of(context).pop(true);
     } catch (e) {

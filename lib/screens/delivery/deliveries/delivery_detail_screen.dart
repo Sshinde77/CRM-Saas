@@ -30,7 +30,6 @@ class _DeliveryDetailScreenState extends State<DeliveryDetailScreen> {
   DeliveryDetail? _delivery;
   DeliveryCapacity? _capacity;
   String _customerProfileImageUrl = '';
-  Map<String, double> _productPrices = const {};
   String _paymentType = 'Cash';
   Uint8List? _deliveryConfirmation;
   Uint8List? _paymentConfirmation;
@@ -38,6 +37,12 @@ class _DeliveryDetailScreenState extends State<DeliveryDetailScreen> {
   String? _paymentConfirmationName;
   bool _isActionBusy = false;
   final Map<String, int> _deliveryQuantities = {};
+  bool _sendingInvoice = false;
+  final Set<String> _resendingPaymentIds = {};
+  List<Map<String, dynamic>> _orderPayments = [];
+  bool _hasInvoice = false;
+  bool _whatsAppAvailable = true;
+  String _whatsAppUnavailableReason = '';
 
   @override
   void dispose() {
@@ -62,13 +67,11 @@ class _DeliveryDetailScreenState extends State<DeliveryDetailScreen> {
     final customerProfileImageUrl = detail.customerProfileImageUrl.isNotEmpty
         ? detail.customerProfileImageUrl
         : await _resolveCustomerProfileImageUrl(provider, detail);
-    final productPrices = await _resolveProductPrices(provider, detail);
     if (mounted) {
       setState(() {
         _delivery = detail;
         _capacity = capacity;
         _customerProfileImageUrl = customerProfileImageUrl;
-        _productPrices = productPrices;
         final isCompleted =
             detail.status == 'delivered' || detail.status == 'completed';
         for (final item in detail.items) {
@@ -78,47 +81,143 @@ class _DeliveryDetailScreenState extends State<DeliveryDetailScreen> {
                     mathMax(0, item.loaded - item.delivered);
         }
       });
+      _loadWhatsAppData(detail);
     }
     return detail;
   }
 
-  Future<Map<String, double>> _resolveProductPrices(
-    ApiProvider provider,
-    DeliveryDetail detail,
-  ) async {
-    if (detail.items.isEmpty) return const {};
+  Future<void> _loadWhatsAppData(DeliveryDetail delivery) async {
+    final orderNumber = delivery.orderNumber.trim();
+    if (orderNumber.isEmpty) return;
+    if (delivery.status != 'delivered' && delivery.status != 'completed') return;
 
-    final List<Map<String, dynamic>> products;
+    final provider = ApiProviderScope.of(context);
+    List<Map<String, dynamic>> historyPayments = [];
+
+    // Step 1: WhatsApp history — get available flag + payment IDs from past sends.
     try {
-      products = await provider.fetchProducts();
+      final history = await provider.fetchOrderWhatsAppHistory(orderNumber);
+      if (!mounted) return;
+      final available = history['available'] == true;
+      final unavailableReason =
+          (history['unavailable_reason'] ?? '').toString();
+      final messages = history['messages'];
+      final msgList = messages is List ? messages : <dynamic>[];
+
+      final seenIds = <String>{};
+      for (final msg in msgList) {
+        if (msg is! Map) continue;
+        if ((msg['kind'] ?? '').toString() != 'receipt') continue;
+        final pid = (msg['payment_id'] ?? '').toString().trim();
+        if (pid.isEmpty || seenIds.contains(pid)) continue;
+        seenIds.add(pid);
+        historyPayments.add({'id': pid, 'payment_id': pid});
+      }
+
+      if (mounted) {
+        setState(() {
+          _whatsAppAvailable = available;
+          _whatsAppUnavailableReason = unavailableReason;
+          _hasInvoice = true;
+          if (_orderPayments.isEmpty) _orderPayments = historyPayments;
+        });
+      }
     } catch (_) {
-      return const {};
+      // History fetch failed — keep defaults (available=true, show card).
     }
 
-    final prices = <String, double>{};
-    for (final product in products) {
-      final nestedProduct = _readMap(product, const ['product']);
-      final source = nestedProduct.isEmpty
-          ? product
-          : <String, dynamic>{...product, ...nestedProduct};
-      final price = _productApiPrice(source);
-      if (price <= 0) continue;
-
-      final id = _readString(source, const ['id', '_id', 'product_id']);
-      final name = _readString(source, const [
-        'name',
-        'product_name',
-        'title',
-      ]).toLowerCase();
-      if (id.isNotEmpty) prices['id:$id'] = price;
-      if (name.isNotEmpty) prices['name:$name'] = price;
+    // Step 2: Order detail — enrich with payment amounts and methods.
+    try {
+      final response = await provider.fetchOrderById(orderNumber);
+      if (!mounted) return;
+      final nested = _readMap(response, const [
+        'order',
+        'sales_order',
+        'salesOrder',
+        'data',
+      ]);
+      final order = nested.isEmpty
+          ? response
+          : <String, dynamic>{...response, ...nested};
+      final orderId = _readString(order, const ['id', 'order_id']);
+      final invoiceId = _readString(order, const ['invoice_id', 'invoiceId']);
+      final rawPayments = order['payments'];
+      final allPayments = rawPayments is List ? rawPayments : <dynamic>[];
+      final filtered = allPayments.where((p) {
+        if (p is! Map) return false;
+        final pOrderId = (p['order_id'] ?? '').toString().trim();
+        return pOrderId.isEmpty ||
+            pOrderId == orderId ||
+            pOrderId == orderNumber;
+      }).map((p) => Map<String, dynamic>.from(p as Map)).toList();
+      if (!mounted) return;
+      setState(() {
+        if (invoiceId.isNotEmpty) _hasInvoice = true;
+        // Prefer order-detail payments (richer data); fall back to history.
+        if (filtered.isNotEmpty) _orderPayments = filtered;
+      });
+    } catch (_) {
+      // Order detail is optional — history payments are already loaded above.
     }
+  }
 
-    return {
-      for (final item in detail.items)
-        if (_priceForDeliveryItem(item, prices) != null)
-          item.id: _priceForDeliveryItem(item, prices)!,
-    };
+  Future<void> _sendInvoice() async {
+    final delivery = _delivery;
+    if (delivery == null || _sendingInvoice) return;
+    setState(() => _sendingInvoice = true);
+    try {
+      final result = await ApiProviderScope.of(context).resendOrderInvoice(
+        orderId: delivery.orderNumber,
+      );
+      if (!mounted) return;
+      final status = (result['status'] ?? '').toString().toLowerCase();
+      _showSnack(
+        switch (status) {
+          'sent' => 'Invoice sent on WhatsApp.',
+          'queued' => 'Invoice queued — it will be sent shortly.',
+          _ => result['error']?.toString().isNotEmpty == true
+              ? result['error'].toString()
+              : 'Invoice was not sent.',
+        },
+        isError: status != 'sent' && status != 'queued',
+      );
+    } on ApiException catch (e) {
+      if (mounted) _showSnack(e.message, isError: true);
+    } catch (e) {
+      if (mounted) _showSnack(e.toString(), isError: true);
+    } finally {
+      if (mounted) setState(() => _sendingInvoice = false);
+    }
+  }
+
+  Future<void> _resendReceipt(String paymentId) async {
+    final delivery = _delivery;
+    if (delivery == null || _resendingPaymentIds.contains(paymentId)) return;
+    setState(() => _resendingPaymentIds.add(paymentId));
+    try {
+      final result = await ApiProviderScope.of(context).resendOrderReceipt(
+        orderId: delivery.orderNumber,
+        paymentId: paymentId,
+      );
+      if (!mounted) return;
+      final status = (result['status'] ?? '').toString().toLowerCase();
+      _showSnack(
+        switch (status) {
+          'sent' => 'Receipt sent on WhatsApp.',
+          'queued' => 'Receipt queued — it will be sent shortly.',
+          _ => result['error']?.toString().isNotEmpty == true
+              ? result['error'].toString()
+              : 'Receipt was not sent.',
+        },
+        isError: status != 'sent' && status != 'queued',
+      );
+    } on ApiException catch (e) {
+      if (mounted) _showSnack(e.message, isError: true);
+    } catch (e) {
+      if (mounted) _showSnack(e.toString(), isError: true);
+    } finally {
+      if (mounted) setState(() => _resendingPaymentIds.remove(paymentId));
+    }
   }
 
   Future<String> _resolveCustomerProfileImageUrl(
@@ -334,6 +433,19 @@ class _DeliveryDetailScreenState extends State<DeliveryDetailScreen> {
           ],
         },
         successMessage: 'Delivery confirmed.',
+        successMessageBuilder: (response) {
+          final collection =
+              response['collection'] ??
+              response['payment_collection'] ??
+              response['payment'];
+          if (paidAmount > 0 && collection == null) {
+            return 'Delivery confirmed. Payment was submitted but not recorded — contact support.';
+          }
+          if (collection != null) {
+            return 'Delivery confirmed. Payment ${_formatMoney(paidAmount)} recorded, awaiting approval.';
+          }
+          return 'Delivery confirmed.';
+        },
       );
     } catch (error) {
       _showSnack(_cleanError(error), isError: true);
@@ -410,15 +522,18 @@ class _DeliveryDetailScreenState extends State<DeliveryDetailScreen> {
     DeliveryDetail delivery, {
     required Map<String, dynamic> payload,
     required String successMessage,
+    String Function(Map<String, dynamic> response)? successMessageBuilder,
   }) async {
     setState(() => _isActionBusy = true);
     try {
-      await ApiProviderScope.of(
+      final result = await ApiProviderScope.of(
         context,
       ).confirmDelivery(deliveryId: delivery.id, payload: payload);
       if (!mounted) return;
       await _refresh();
-      _showSnack(successMessage);
+      _showSnack(
+        successMessageBuilder != null ? successMessageBuilder(result) : successMessage,
+      );
     } catch (error) {
       if (delivery.status == 'in_transit' ||
           delivery.status == 'partially_delivered') {
@@ -486,7 +601,6 @@ class _DeliveryDetailScreenState extends State<DeliveryDetailScreen> {
                             deliveryConfirmation: _deliveryConfirmation,
                             paymentConfirmation: _paymentConfirmation,
                             deliveryQuantities: _deliveryQuantities,
-                            productPrices: _productPrices,
                             capacity: _capacity,
                             onDeliveryQuantityChanged: (itemId, quantity) {
                               setState(
@@ -503,6 +617,15 @@ class _DeliveryDetailScreenState extends State<DeliveryDetailScreen> {
                                 ? _runPrimaryAction
                                 : null,
                             onFailed: delivery.canConfirm ? _markFailed : null,
+                            sendingInvoice: _sendingInvoice,
+                            resendingPaymentIds: _resendingPaymentIds,
+                            orderPayments: _orderPayments,
+                            hasInvoice: _hasInvoice,
+                            whatsAppAvailable: _whatsAppAvailable,
+                            whatsAppUnavailableReason:
+                                _whatsAppUnavailableReason,
+                            onSendInvoice: _sendInvoice,
+                            onSendReceipt: _resendReceipt,
                           ),
                         ),
                 ),
@@ -595,7 +718,6 @@ class _Body extends StatelessWidget {
   final Uint8List? deliveryConfirmation;
   final Uint8List? paymentConfirmation;
   final Map<String, int> deliveryQuantities;
-  final Map<String, double> productPrices;
   final DeliveryCapacity? capacity;
   final void Function(String itemId, int quantity) onDeliveryQuantityChanged;
   final ValueChanged<String> onPaymentTypeChanged;
@@ -603,6 +725,14 @@ class _Body extends StatelessWidget {
   final VoidCallback onPickPaymentConfirmation;
   final VoidCallback? onConfirm;
   final VoidCallback? onFailed;
+  final bool sendingInvoice;
+  final Set<String> resendingPaymentIds;
+  final List<Map<String, dynamic>> orderPayments;
+  final bool hasInvoice;
+  final bool whatsAppAvailable;
+  final String whatsAppUnavailableReason;
+  final VoidCallback? onSendInvoice;
+  final void Function(String paymentId)? onSendReceipt;
 
   const _Body({
     required this.delivery,
@@ -613,7 +743,6 @@ class _Body extends StatelessWidget {
     required this.deliveryConfirmation,
     required this.paymentConfirmation,
     required this.deliveryQuantities,
-    required this.productPrices,
     required this.capacity,
     required this.onDeliveryQuantityChanged,
     required this.onPaymentTypeChanged,
@@ -621,13 +750,21 @@ class _Body extends StatelessWidget {
     required this.onPickPaymentConfirmation,
     required this.onConfirm,
     required this.onFailed,
+    required this.sendingInvoice,
+    required this.resendingPaymentIds,
+    required this.orderPayments,
+    required this.hasInvoice,
+    required this.whatsAppAvailable,
+    required this.whatsAppUnavailableReason,
+    this.onSendInvoice,
+    this.onSendReceipt,
   });
 
   @override
   Widget build(BuildContext context) {
     final orderAmount = delivery.items.fold<double>(0, (total, item) {
       final quantity = deliveryQuantities[item.id] ?? item.delivered;
-      return total + (_itemUnitPrice(item, productPrices[item.id]) * quantity);
+      return total + (item.effectiveUnitPrice * quantity);
     });
 
     return MediaQuery(
@@ -905,10 +1042,7 @@ class _Body extends StatelessWidget {
                           for (final item in delivery.items)
                             _ItemRow(
                               item: item,
-                              unitPrice: _itemUnitPrice(
-                                item,
-                                productPrices[item.id],
-                              ),
+                              unitPrice: _itemUnitPrice(item),
                               quantity:
                                   deliveryQuantities[item.id] ?? item.delivered,
                               capacity: capacity?.itemsById[item.id],
@@ -1106,9 +1240,16 @@ class _Body extends StatelessWidget {
                     if (delivery.status == 'delivered' ||
                         delivery.status == 'completed') ...[
                       const SizedBox(height: 14),
-                      _DeliveredBillingCard(
-                        delivery: delivery,
-                        productPrices: productPrices,
+                      _DeliveredBillingCard(delivery: delivery),
+                      const SizedBox(height: 14),
+                      _WhatsAppDeliveryCard(
+                        orderPayments: orderPayments,
+                        sendingInvoice: sendingInvoice,
+                        resendingPaymentIds: resendingPaymentIds,
+                        whatsAppAvailable: whatsAppAvailable,
+                        unavailableReason: whatsAppUnavailableReason,
+                        onSendInvoice: onSendInvoice,
+                        onSendReceipt: onSendReceipt,
                       ),
                     ],
                     if (delivery.status == 'in_transit' &&
@@ -1597,17 +1738,12 @@ class _ProofOfDeliveryCard extends StatelessWidget {
 
 class _DeliveredBillingCard extends StatelessWidget {
   final DeliveryDetail delivery;
-  final Map<String, double> productPrices;
-  const _DeliveredBillingCard({
-    required this.delivery,
-    required this.productPrices,
-  });
+  const _DeliveredBillingCard({required this.delivery});
 
   @override
   Widget build(BuildContext context) {
     final subtotal = delivery.items.fold<double>(0, (total, item) {
-      return total +
-          (_itemUnitPrice(item, productPrices[item.id]) * item.delivered);
+      return total + (item.effectiveUnitPrice * item.delivered);
     });
     final grandTotal = subtotal + delivery.previousPendingBalance;
     final paidAmount = delivery.paidAmount > 0
@@ -2121,6 +2257,256 @@ class _SectionIcon extends StatelessWidget {
   }
 }
 
+class _WhatsAppDeliveryCard extends StatelessWidget {
+  const _WhatsAppDeliveryCard({
+    required this.orderPayments,
+    required this.sendingInvoice,
+    required this.resendingPaymentIds,
+    required this.whatsAppAvailable,
+    required this.unavailableReason,
+    required this.onSendInvoice,
+    required this.onSendReceipt,
+  });
+
+  final List<Map<String, dynamic>> orderPayments;
+  final bool sendingInvoice;
+  final Set<String> resendingPaymentIds;
+  final bool whatsAppAvailable;
+  final String unavailableReason;
+  final VoidCallback? onSendInvoice;
+  final void Function(String paymentId)? onSendReceipt;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: _cardDecoration(),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const CircleAvatar(
+                radius: 16,
+                backgroundColor: AppColors.deliveryGreenSoft,
+                child: Icon(
+                  Icons.send_rounded,
+                  size: 17,
+                  color: AppColors.deliveryGreen,
+                ),
+              ),
+              const SizedBox(width: 9),
+              Text(
+                'WhatsApp',
+                style: AppTextStyles.sectionHeading.copyWith(
+                  color: AppColors.deliveryInk,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (!whatsAppAvailable && unavailableReason.isNotEmpty) ...[
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFF3CD),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.info_outline, size: 16, color: Color(0xFF856404)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      unavailableReason,
+                      style: AppTextStyles.small.copyWith(color: const Color(0xFF664D03)),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
+          _WhatsAppActionTile(
+            icon: Icons.description_outlined,
+            label: 'Invoice',
+            buttonLabel: 'Send Invoice',
+            isSending: sendingInvoice,
+            onSend: whatsAppAvailable ? onSendInvoice : null,
+          ),
+          if (orderPayments.isNotEmpty)
+            const Divider(height: 20, color: AppColors.border),
+          for (int i = 0; i < orderPayments.length; i++) ...[
+            _WhatsAppReceiptTile(
+              payment: orderPayments[i],
+              isSending: resendingPaymentIds.contains(
+                (orderPayments[i]['id'] ?? '').toString(),
+              ),
+              onResend: (whatsAppAvailable && onSendReceipt != null)
+                  ? () => onSendReceipt!(
+                      (orderPayments[i]['id'] ?? '').toString(),
+                    )
+                  : null,
+            ),
+            if (i < orderPayments.length - 1)
+              const Divider(height: 16, color: AppColors.border),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _WhatsAppActionTile extends StatelessWidget {
+  const _WhatsAppActionTile({
+    required this.icon,
+    required this.label,
+    required this.buttonLabel,
+    required this.isSending,
+    required this.onSend,
+  });
+
+  final IconData icon;
+  final String label;
+  final String buttonLabel;
+  final bool isSending;
+  final VoidCallback? onSend;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Icon(icon, size: 20, color: AppColors.deliveryGreen),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(
+            label,
+            style: AppTextStyles.secondary.copyWith(
+              color: AppColors.deliveryInk,
+            ),
+          ),
+        ),
+        SizedBox(
+          height: 36,
+          child: OutlinedButton(
+            onPressed: isSending ? null : onSend,
+            style: OutlinedButton.styleFrom(
+              side: const BorderSide(color: AppColors.deliveryGreen),
+              foregroundColor: AppColors.deliveryGreen,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(8),
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+            ),
+            child: isSending
+                ? const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: AppColors.deliveryGreen,
+                    ),
+                  )
+                : Text(
+                    buttonLabel,
+                    style: AppTextStyles.smallStrong.copyWith(
+                      color: AppColors.deliveryGreen,
+                    ),
+                  ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _WhatsAppReceiptTile extends StatelessWidget {
+  const _WhatsAppReceiptTile({
+    required this.payment,
+    required this.isSending,
+    required this.onResend,
+  });
+
+  final Map<String, dynamic> payment;
+  final bool isSending;
+  final VoidCallback? onResend;
+
+  @override
+  Widget build(BuildContext context) {
+    final amount = double.tryParse(
+          (payment['amount'] ?? payment['paid_amount'] ?? 0).toString(),
+        ) ??
+        0;
+    final method = (payment['payment_mode'] ??
+            payment['payment_method'] ??
+            payment['paymentMethod'] ??
+            payment['method'] ??
+            payment['type'] ??
+            '')
+        .toString()
+        .trim();
+    return Row(
+      children: [
+        const Icon(
+          Icons.payments_outlined,
+          size: 20,
+          color: AppColors.deliveryGreen,
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                _formatMoney(amount),
+                style: AppTextStyles.secondaryStrong.copyWith(
+                  color: AppColors.deliveryInk,
+                ),
+              ),
+              if (method.isNotEmpty)
+                Text(
+                  _statusLabel(method),
+                  style: AppTextStyles.small.copyWith(
+                    color: AppColors.textMuted,
+                  ),
+                ),
+            ],
+          ),
+        ),
+        SizedBox(
+          height: 36,
+          child: OutlinedButton(
+            onPressed: isSending ? null : onResend,
+            style: OutlinedButton.styleFrom(
+              side: const BorderSide(color: AppColors.deliveryGreen),
+              foregroundColor: AppColors.deliveryGreen,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(8),
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+            ),
+            child: isSending
+                ? const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: AppColors.deliveryGreen,
+                    ),
+                  )
+                : Text(
+                    'Resend Receipt',
+                    style: AppTextStyles.smallStrong.copyWith(
+                      color: AppColors.deliveryGreen,
+                    ),
+                  ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 BoxDecoration _cardDecoration() => BoxDecoration(
   color: Colors.white,
   borderRadius: BorderRadius.circular(16),
@@ -2279,9 +2665,23 @@ class _ItemRow extends StatelessWidget {
                       ),
                     ),
                   ),
-            pending: Text(
-              _formatMoney(unitPrice),
-              style: const TextStyle(color: AppColors.deliveryRed),
+            pending: Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(
+                  _formatMoney(item.effectiveUnitPrice * quantity),
+                  style: const TextStyle(color: AppColors.deliveryRed),
+                ),
+                if (item.taxRate > 0 || item.discountPercent > 0)
+                  Text(
+                    'incl. tax',
+                    style: AppTextStyles.small.copyWith(
+                      color: AppColors.textMuted,
+                      fontSize: 10,
+                    ),
+                  ),
+              ],
             ),
           ),
           if ((capacity?.transferableSurplus ?? 0) > 0)
@@ -2636,54 +3036,19 @@ String _formatMoney(double value) {
   return '${value < 0 ? '-' : ''}\u20b9 ${grouped.reversed.join()}.${parts.last}';
 }
 
-double _itemUnitPrice(DeliveryDetailItem item, [double? productApiPrice]) {
-  if (productApiPrice != null && productApiPrice > 0) return productApiPrice;
+/// Returns the per-unit display price (pre-tax, pre-discount) for [item].
+/// Falls back to [item.amount] when [item.unitPrice] is absent:
+///   - uses [item.delivered] as divisor when delivery is complete
+///   - falls back to [item.planned] during transit (delivered == 0)
+///   - returns 0 when both are 0 to avoid division by zero
+double _itemUnitPrice(DeliveryDetailItem item) {
   if (item.unitPrice > 0) return item.unitPrice;
-  return item.planned > 0 ? item.amount / item.planned : 0;
-}
-
-double? _priceForDeliveryItem(
-  DeliveryDetailItem item,
-  Map<String, double> productPrices,
-) {
-  final byId = productPrices['id:${item.productId}'];
-  if (byId != null) return byId;
-  return productPrices['name:${item.productName.trim().toLowerCase()}'];
-}
-
-double _productApiPrice(Map<String, dynamic> product) {
-  double readPrice(Map<String, dynamic> source) {
-    for (final key in const [
-      'selling_price',
-      'sellingPrice',
-      'mrp',
-      'price',
-      'unit_price',
-      'unitPrice',
-    ]) {
-      final price = double.tryParse(source[key]?.toString() ?? '');
-      if (price != null && price.isFinite && price > 0) return price;
-    }
-    return 0;
-  }
-
-  final rootPrice = readPrice(product);
-  if (rootPrice > 0) return rootPrice;
-
-  final pricing = _readMap(product, const ['pricing']);
-  final pricingPrice = readPrice(pricing);
-  if (pricingPrice > 0) return pricingPrice;
-
-  final variations = product['variations'];
-  if (variations is List) {
-    for (final variation in variations) {
-      if (variation is Map) {
-        final variationPrice = readPrice(Map<String, dynamic>.from(variation));
-        if (variationPrice > 0) return variationPrice;
-      }
-    }
-  }
-  return 0;
+  final divisor = item.delivered > 0
+      ? item.delivered
+      : item.planned > 0
+          ? item.planned
+          : 0;
+  return divisor > 0 ? item.amount / divisor : 0;
 }
 
 Future<void> _launchPhone(BuildContext context, String phone) async {

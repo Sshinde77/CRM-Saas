@@ -374,6 +374,44 @@ class ApiProvider extends ChangeNotifier {
     return _apiService.confirmOrderPickup(orderId: orderId, payload: payload);
   }
 
+  Future<Map<String, dynamic>> fetchOrderWhatsAppHistory(String orderId) {
+    return _apiService.fetchOrderWhatsAppHistory(orderId);
+  }
+
+  Future<Map<String, dynamic>> resendOrderInvoice({
+    required String orderId,
+    String? invoiceId,
+  }) {
+    return _apiService.resendOrderInvoice(
+      orderId: orderId,
+      invoiceId: invoiceId,
+    );
+  }
+
+  Future<Map<String, dynamic>> resendOrderReceipt({
+    required String orderId,
+    required String paymentId,
+  }) {
+    return _apiService.resendOrderReceipt(
+      orderId: orderId,
+      paymentId: paymentId,
+    );
+  }
+
+  Future<List<int>> downloadInvoicePdf(
+    String invoiceId, {
+    String format = 'detailed',
+  }) {
+    return _apiService.downloadInvoicePdf(invoiceId, format: format);
+  }
+
+  Future<List<int>> downloadPaymentReceiptPdf(
+    String orderId,
+    String paymentId,
+  ) {
+    return _apiService.downloadPaymentReceiptPdf(orderId, paymentId);
+  }
+
   Future<Map<String, dynamic>> fetchDeliveryPartnerDashboard() {
     return _apiService.fetchDeliveryPartnerDashboard();
   }

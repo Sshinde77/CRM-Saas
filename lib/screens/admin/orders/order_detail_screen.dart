@@ -1,5 +1,6 @@
 ﻿import 'package:flutter/material.dart';
 import '../../../widgets/app_skeleton.dart';
+import '../../../widgets/order_whatsapp_card.dart';
 
 import '../../../constants/app_colors.dart';
 import '../../../providers/api_provider.dart';
@@ -49,6 +50,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
   bool _isActionLoading = false;
   String? _errorMessage;
   Map<String, dynamic>? _order;
+  int _whatsAppRefreshSignal = 0;
 
   @override
   void didChangeDependencies() {
@@ -90,6 +92,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
       if (!mounted) return;
       await _refreshOrderAfterAction(response);
       if (!mounted) return;
+      setState(() => _whatsAppRefreshSignal++);
       _showSnack('Order confirmed.');
     } catch (error) {
       if (mounted) _showSnack(error.toString());
@@ -321,6 +324,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     final canConfirm = normalizedStatus == 'draft';
     final canCancel =
         normalizedStatus == 'draft' || normalizedStatus == 'confirmed';
+
     final fulfilment = _titleCase(
       _readString(order, const ['fulfilment_method', 'fulfillment_method']),
     );
@@ -478,6 +482,12 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                           ),
                       ],
                     ),
+            ),
+            const SizedBox(height: 10),
+            OrderWhatsAppCard(
+              orderId: widget.orderId,
+              order: order,
+              refreshSignal: _whatsAppRefreshSignal,
             ),
           ],
         );
@@ -1075,6 +1085,7 @@ String _firstNonEmpty(List<String> values) {
   }
   return '';
 }
+
 
 String _formatMoney(double value) {
   final raw = value.round().toString();

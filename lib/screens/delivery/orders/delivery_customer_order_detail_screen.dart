@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../../widgets/app_skeleton.dart';
+import '../../../widgets/order_whatsapp_card.dart';
 
 import 'package:crm_saas/core/theme/app_text_styles.dart';
 
@@ -30,6 +31,7 @@ class _DeliveryCustomerOrderDetailScreenState
   Map<String, dynamic>? _order;
   bool _loading = true;
   String? _error;
+  int _whatsAppRefreshSignal = 0;
 
   @override
   void didChangeDependencies() {
@@ -245,6 +247,13 @@ class _DeliveryCustomerOrderDetailScreenState
                         ),
                       ],
                     ),
+                  ),
+                  const SizedBox(height: 12),
+                  const SizedBox(height: 12),
+                  OrderWhatsAppCard(
+                    orderId: widget.orderId,
+                    order: order,
+                    refreshSignal: _whatsAppRefreshSignal,
                   ),
                   const SizedBox(height: 12),
                   _OrderCard(
