@@ -1805,6 +1805,7 @@ class _AssignedDelivery {
   final String warehouseName;
   final String deliveryPartnerName;
   final String paymentMode;
+  final String paymentStatus;
   final String customerPhone;
   final String deliveryAddress;
   final double? customerLatitude;
@@ -1826,6 +1827,7 @@ class _AssignedDelivery {
     required this.warehouseName,
     required this.deliveryPartnerName,
     required this.paymentMode,
+    this.paymentStatus = '',
     required this.customerPhone,
     required this.deliveryAddress,
     required this.customerLatitude,
@@ -2016,6 +2018,22 @@ class _AssignedDelivery {
             ]) ??
             '',
       ),
+      paymentStatus: () {
+        final raw = _readString(json, const [
+          'payment_status',
+          'paymentStatus',
+          'collection_status',
+          'collectionStatus',
+          'payment_collection_status',
+        ]) ?? '';
+        // TODO(debug): remove after confirming field name from API response.
+        final delivNum = _readString(json, const ['delivery_number', 'deliveryNumber']) ?? '?';
+        debugPrint('[DEL-LIST $delivNum] payment_status=$raw '
+            'amount_due=${json['amount_due'] ?? json['amountDue']} '
+            'order_amount=${json['order_amount'] ?? json['orderAmount'] ?? json['total_amount']} '
+            'keys=${json.keys.join(',')}');
+        return raw;
+      }(),
       customerPhone:
           _readString(json, const [
             'customerPhone',
@@ -2157,6 +2175,7 @@ class _AssignedDelivery {
       warehouseName: warehouseName,
       deliveryPartnerName: deliveryPartnerName,
       paymentMode: paymentMode,
+      paymentStatus: paymentStatus,
       customerPhone: customerPhone,
       deliveryAddress: deliveryAddress,
       customerLatitude: customerLatitude,
@@ -2253,12 +2272,16 @@ class _AssignedDelivery {
   }
 
   String get paymentLabel {
-    final isDelivered = status == 'delivered' || status == 'completed';
-    if (paymentMode.isEmpty) {
-      // For delivered deliveries with nothing left to collect, show Paid.
-      // For everything else (in_transit, pending, etc.), show Payment pending.
-      return (isDelivered && amountDue <= 0) ? 'Paid' : 'Payment pending';
+    if (paymentStatus.isNotEmpty) {
+      return switch (paymentStatus) {
+        'paid' || 'completed' => 'Paid',
+        'collected' => 'Collected',
+        'awaiting_approval' || 'pending_approval' => 'Awaiting Approval',
+        'partial' || 'partially_paid' => 'Partial',
+        _ => statusLabelFor(paymentStatus),
+      };
     }
+    if (paymentMode.isEmpty) return 'Payment pending';
     return switch (paymentMode) {
       'upi' => 'UPI Payment',
       'wallet' => 'Wallet',

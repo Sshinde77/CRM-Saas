@@ -37,13 +37,18 @@ String _formattedAmountDue({
 
 String _paymentLabel({
   required String paymentMode,
-  required String status,
-  required double amountDue,
+  required String paymentStatus,
 }) {
-  final isDelivered = status == 'delivered' || status == 'completed';
-  if (paymentMode.isEmpty) {
-    return (isDelivered && amountDue <= 0) ? 'Paid' : 'Payment pending';
+  if (paymentStatus.isNotEmpty) {
+    return switch (paymentStatus) {
+      'paid' || 'completed' => 'Paid',
+      'collected' => 'Collected',
+      'awaiting_approval' || 'pending_approval' => 'Awaiting Approval',
+      'partial' || 'partially_paid' => 'Partial',
+      _ => statusLabelFor(paymentStatus),
+    };
   }
+  if (paymentMode.isEmpty) return 'Payment pending';
   return switch (paymentMode) {
     'upi' => 'UPI Payment',
     'wallet' => 'Wallet',
@@ -129,104 +134,109 @@ void main() {
   });
 
   group('paymentLabel', () {
-    test('delivered + amountDue 0 + empty paymentMode → Paid', () {
+    // --- paymentStatus takes precedence when present ---
+
+    test('paymentStatus paid → Paid', () {
       expect(
-        _paymentLabel(
-          paymentMode: '',
-          status: 'delivered',
-          amountDue: 0,
-        ),
+        _paymentLabel(paymentMode: '', paymentStatus: 'paid'),
         'Paid',
       );
     });
 
-    test('completed + amountDue 0 + empty paymentMode → Paid', () {
+    test('paymentStatus completed → Paid', () {
       expect(
-        _paymentLabel(
-          paymentMode: '',
-          status: 'completed',
-          amountDue: 0,
-        ),
+        _paymentLabel(paymentMode: '', paymentStatus: 'completed'),
         'Paid',
       );
     });
 
-    test('in_transit + empty paymentMode → Payment pending', () {
-      // DO-1268 scenario: in transit, no payment yet
+    test('paymentStatus collected → Collected', () {
       expect(
-        _paymentLabel(
-          paymentMode: '',
-          status: 'in_transit',
-          amountDue: 1200,
-        ),
+        _paymentLabel(paymentMode: '', paymentStatus: 'collected'),
+        'Collected',
+      );
+    });
+
+    test('paymentStatus awaiting_approval → Awaiting Approval', () {
+      expect(
+        _paymentLabel(paymentMode: '', paymentStatus: 'awaiting_approval'),
+        'Awaiting Approval',
+      );
+    });
+
+    test('paymentStatus pending_approval → Awaiting Approval', () {
+      expect(
+        _paymentLabel(paymentMode: '', paymentStatus: 'pending_approval'),
+        'Awaiting Approval',
+      );
+    });
+
+    test('paymentStatus partial → Partial', () {
+      expect(
+        _paymentLabel(paymentMode: '', paymentStatus: 'partial'),
+        'Partial',
+      );
+    });
+
+    // --- paymentMode used when paymentStatus is absent ---
+
+    test('no paymentStatus + empty paymentMode → Payment pending', () {
+      expect(
+        _paymentLabel(paymentMode: '', paymentStatus: ''),
         'Payment pending',
       );
     });
 
-    test('pending + empty paymentMode → Payment pending', () {
+    test('no paymentStatus + cash paymentMode → Cash', () {
       expect(
-        _paymentLabel(
-          paymentMode: '',
-          status: 'pending',
-          amountDue: 500,
-        ),
-        'Payment pending',
-      );
-    });
-
-    test('delivered + amountDue > 0 + empty paymentMode → Payment pending', () {
-      // Partial-payment scenario: delivered but still has balance
-      expect(
-        _paymentLabel(
-          paymentMode: '',
-          status: 'delivered',
-          amountDue: 100,
-        ),
-        'Payment pending',
-      );
-    });
-
-    test('delivered with explicit cash paymentMode → Cash', () {
-      expect(
-        _paymentLabel(
-          paymentMode: 'cash',
-          status: 'delivered',
-          amountDue: 0,
-        ),
+        _paymentLabel(paymentMode: 'cash', paymentStatus: ''),
         'Cash',
       );
     });
 
-    test('delivered with upi paymentMode → UPI Payment', () {
+    test('no paymentStatus + cod → Cash', () {
       expect(
-        _paymentLabel(
-          paymentMode: 'upi',
-          status: 'in_transit',
-          amountDue: 500,
-        ),
+        _paymentLabel(paymentMode: 'cod', paymentStatus: ''),
+        'Cash',
+      );
+    });
+
+    test('no paymentStatus + upi → UPI Payment', () {
+      expect(
+        _paymentLabel(paymentMode: 'upi', paymentStatus: ''),
         'UPI Payment',
       );
     });
 
-    test('paymentMode bank_transfer → Bank Transfer', () {
+    test('no paymentStatus + bank_transfer → Bank Transfer', () {
       expect(
-        _paymentLabel(
-          paymentMode: 'bank_transfer',
-          status: 'delivered',
-          amountDue: 0,
-        ),
+        _paymentLabel(paymentMode: 'bank_transfer', paymentStatus: ''),
         'Bank Transfer',
       );
     });
 
-    test('paymentMode cod → Cash', () {
+    test('no paymentStatus + wallet → Wallet', () {
       expect(
-        _paymentLabel(
-          paymentMode: 'cod',
-          status: 'delivered',
-          amountDue: 0,
-        ),
-        'Cash',
+        _paymentLabel(paymentMode: 'wallet', paymentStatus: ''),
+        'Wallet',
+      );
+    });
+
+    test('no paymentStatus + debit_card → Debit Card', () {
+      expect(
+        _paymentLabel(paymentMode: 'debit_card', paymentStatus: ''),
+        'Debit Card',
+      );
+    });
+
+    // --- delivered/completed with no paymentStatus → Payment pending (not Paid) ---
+
+    test('delivered + no paymentStatus + empty paymentMode → Payment pending',
+        () {
+      // Delivery status alone does not imply payment. Must come from API field.
+      expect(
+        _paymentLabel(paymentMode: '', paymentStatus: ''),
+        'Payment pending',
       );
     });
   });

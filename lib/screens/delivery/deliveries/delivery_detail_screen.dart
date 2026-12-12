@@ -766,6 +766,12 @@ class _Body extends StatelessWidget {
       final quantity = deliveryQuantities[item.id] ?? item.delivered;
       return total + (item.effectiveUnitPrice * quantity);
     });
+    final preTaxSubtotal = delivery.items.fold<double>(0, (total, item) {
+      final quantity = deliveryQuantities[item.id] ?? item.delivered;
+      return total +
+          (item.unitPrice * (1 - item.discountPercent / 100) * quantity);
+    });
+    final orderTaxAmount = orderAmount - preTaxSubtotal;
 
     return MediaQuery(
       data: MediaQuery.of(context).copyWith(
@@ -1256,7 +1262,8 @@ class _Body extends StatelessWidget {
                         delivery.internalStatus != 'loaded') ...[
                       const SizedBox(height: 14),
                       _PaymentConfirmationCard(
-                        subtotal: orderAmount,
+                        subtotal: preTaxSubtotal,
+                        taxAmount: orderTaxAmount,
                         previousBalance: delivery.previousPendingBalance,
                         itemCount: delivery.items.length,
                         deliveryDate: delivery.scheduledDate,
@@ -1322,6 +1329,7 @@ class _Body extends StatelessWidget {
 
 class _PaymentConfirmationCard extends StatelessWidget {
   final double subtotal;
+  final double taxAmount;
   final double previousBalance;
   final int itemCount;
   final DateTime? deliveryDate;
@@ -1335,6 +1343,7 @@ class _PaymentConfirmationCard extends StatelessWidget {
 
   const _PaymentConfirmationCard({
     required this.subtotal,
+    this.taxAmount = 0,
     required this.previousBalance,
     required this.itemCount,
     required this.deliveryDate,
@@ -1349,7 +1358,8 @@ class _PaymentConfirmationCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final grandTotal = subtotal + previousBalance;
+    final orderTotal = subtotal + taxAmount;
+    final grandTotal = orderTotal + previousBalance;
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: _cardDecoration(),
@@ -1394,10 +1404,10 @@ class _PaymentConfirmationCard extends StatelessWidget {
             label: 'Subtotal',
             value: _formatMoney(subtotal),
           ),
-          const _BillingRow(
+          _BillingRow(
             icon: Icons.account_balance_wallet_outlined,
             label: 'Tax',
-            value: '+ ₹ 0.00',
+            value: '+ ${_formatMoney(taxAmount)}',
           ),
           const _BillingRow(
             icon: Icons.percent_rounded,
@@ -1409,7 +1419,7 @@ class _PaymentConfirmationCard extends StatelessWidget {
           _BillingRow(
             icon: Icons.payments_outlined,
             label: 'Total',
-            value: _formatMoney(subtotal),
+            value: _formatMoney(orderTotal),
             strong: true,
           ),
           _BillingRow(
@@ -1742,10 +1752,23 @@ class _DeliveredBillingCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final subtotal = delivery.items.fold<double>(0, (total, item) {
-      return total + (item.effectiveUnitPrice * item.delivered);
+    final baseAmount = delivery.items.fold<double>(0, (total, item) {
+      return total +
+          (item.unitPrice * (1 - item.discountPercent / 100) * item.delivered);
     });
-    final grandTotal = subtotal + delivery.previousPendingBalance;
+    final taxAmount = delivery.items.fold<double>(0, (total, item) {
+      return total +
+          (item.unitPrice *
+              (1 - item.discountPercent / 100) *
+              item.taxRate /
+              100 *
+              item.delivered);
+    });
+    final discountAmount = delivery.items.fold<double>(0, (total, item) {
+      return total + (item.unitPrice * item.discountPercent / 100 * item.delivered);
+    });
+    final orderTotal = baseAmount + taxAmount;
+    final grandTotal = orderTotal + delivery.previousPendingBalance;
     final paidAmount = delivery.paidAmount > 0
         ? delivery.paidAmount
         : grandTotal;
@@ -1793,24 +1816,24 @@ class _DeliveredBillingCard extends StatelessWidget {
           _BillingRow(
             icon: Icons.sell_outlined,
             label: 'Subtotal',
-            value: _formatMoney(subtotal),
+            value: _formatMoney(baseAmount),
           ),
-          const _BillingRow(
+          _BillingRow(
             icon: Icons.account_balance_wallet_outlined,
             label: 'Tax',
-            value: '+ ₹ 0.00',
+            value: '+ ${_formatMoney(taxAmount)}',
           ),
-          const _BillingRow(
+          _BillingRow(
             icon: Icons.percent_rounded,
             label: 'Discount',
-            value: '− ₹ 0.00',
-            valueColor: Color(0xFF21854A),
+            value: '− ${_formatMoney(discountAmount)}',
+            valueColor: const Color(0xFF21854A),
           ),
           const Divider(height: 8, color: AppColors.border),
           _BillingRow(
             icon: Icons.payments_outlined,
             label: 'Total',
-            value: _formatMoney(subtotal),
+            value: _formatMoney(orderTotal),
             strong: true,
           ),
           _BillingRow(
