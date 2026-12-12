@@ -1265,6 +1265,7 @@ class _Body extends StatelessWidget {
                         subtotal: preTaxSubtotal,
                         taxAmount: orderTaxAmount,
                         previousBalance: delivery.previousPendingBalance,
+                        amountDue: delivery.amountDue,
                         itemCount: delivery.items.length,
                         deliveryDate: delivery.scheduledDate,
                         paymentType: paymentType,
@@ -1331,6 +1332,7 @@ class _PaymentConfirmationCard extends StatelessWidget {
   final double subtotal;
   final double taxAmount;
   final double previousBalance;
+  final double amountDue;
   final int itemCount;
   final DateTime? deliveryDate;
   final String paymentType;
@@ -1345,6 +1347,7 @@ class _PaymentConfirmationCard extends StatelessWidget {
     required this.subtotal,
     this.taxAmount = 0,
     required this.previousBalance,
+    this.amountDue = 0,
     required this.itemCount,
     required this.deliveryDate,
     required this.paymentType,
@@ -1499,11 +1502,13 @@ class _PaymentConfirmationCard extends StatelessWidget {
             valueListenable: paidAmountController,
             builder: (context, value, _) {
               final paid = double.tryParse(value.text.trim()) ?? 0;
-              final balance = (grandTotal - paid).clamp(0, double.infinity);
+              // Start from API amount_due so prior invoice payments are reflected.
+              final effectiveDue = amountDue > 0 ? amountDue : grandTotal;
+              final balance = (effectiveDue - paid).clamp(0.0, double.infinity);
               return _BillingRow(
                 icon: Icons.account_balance_wallet_outlined,
                 label: 'Balance',
-                value: _formatMoney(balance.toDouble()),
+                value: _formatMoney(balance),
                 labelColor: AppColors.deliveryRed,
                 valueColor: AppColors.deliveryRed,
                 strong: true,
@@ -1769,10 +1774,9 @@ class _DeliveredBillingCard extends StatelessWidget {
     });
     final orderTotal = baseAmount + taxAmount;
     final grandTotal = orderTotal + delivery.previousPendingBalance;
-    final paidAmount = delivery.paidAmount > 0
-        ? delivery.paidAmount
-        : grandTotal;
-    final balance = (grandTotal - paidAmount).clamp(0, double.infinity);
+    // Use API amount_due as balance — it reflects actual invoice payments.
+    final balance = delivery.amountDue.clamp(0.0, double.infinity);
+    final paidAmount = (grandTotal - balance).clamp(0.0, double.infinity);
 
     return Container(
       padding: const EdgeInsets.all(12),
