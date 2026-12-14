@@ -669,8 +669,7 @@ class _ToCollectTile extends StatelessWidget {
                         ),
                       ],
                       const SizedBox(height: 6),
-                      if (record.outstandingAmount > record.collectableAmount &&
-                          record.outstandingAmount > 0)
+                      if (record.outstandingAmount > 0)
                         Text(
                           'Outstanding: ${_formatMoney(record.outstandingAmount)}',
                           style: AppTextStyles.small.copyWith(
@@ -687,7 +686,6 @@ class _ToCollectTile extends StatelessWidget {
                         ),
                       Text(
                         '${_formatMoney(record.collectableAmount)} to collect',
-                        maxLines: 1,
                         style: AppTextStyles.bodyStrong.copyWith(color: accent),
                       ),
                     ],
@@ -1175,11 +1173,14 @@ class _CollectionMetricTile extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 2),
-                Text(
-                  info.label,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppTextStyles.small,
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    info.label,
+                    maxLines: 1,
+                    style: AppTextStyles.small,
+                  ),
                 ),
               ],
             ),
