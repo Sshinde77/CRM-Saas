@@ -33,6 +33,23 @@ Future<void> main() async {
     };
   }
 
+  // Draw the app behind the status bar and system navigation bar so the
+  // scaffold background fills edge-to-edge. SafeArea widgets on each screen
+  // still inset content correctly regardless of nav type (gesture / buttons).
+  SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  // Default to light icons — most screens have a dark-colored top bar.
+  // Screens with light backgrounds annotate their own overlay style.
+  SystemChrome.setSystemUIOverlayStyle(
+    const SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      statusBarIconBrightness: Brightness.light,
+      statusBarBrightness: Brightness.dark,
+      systemNavigationBarColor: Colors.transparent,
+      systemNavigationBarDividerColor: Colors.transparent,
+      systemNavigationBarIconBrightness: Brightness.dark,
+    ),
+  );
+
   // Lock the app to portrait on phones; tablets can rotate freely via their
   // own widget-level handling.
   await SystemChrome.setPreferredOrientations([

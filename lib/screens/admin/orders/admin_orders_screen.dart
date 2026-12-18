@@ -30,8 +30,13 @@ import 'order_detail_screen.dart';
 
 class AdminOrdersScreen extends StatefulWidget {
   final bool useSalesManagerShell;
+  final bool insideShell;
 
-  const AdminOrdersScreen({super.key, this.useSalesManagerShell = false});
+  const AdminOrdersScreen({
+    super.key,
+    this.useSalesManagerShell = false,
+    this.insideShell = false,
+  });
 
   @override
   State<AdminOrdersScreen> createState() => _AdminOrdersScreenState();
@@ -504,7 +509,7 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
               onSelect: _handleSalesManagerSidebarSelection,
             )
           : const AppDrawer(activeItem: 'Orders'),
-      bottomNavigationBar: widget.useSalesManagerShell
+      bottomNavigationBar: (widget.useSalesManagerShell && !widget.insideShell)
           ? const SalesManagerBottomNavigation(currentIndex: 3)
           : null,
       body: SafeArea(

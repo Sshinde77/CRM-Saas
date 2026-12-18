@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
 import 'package:crm_saas/core/theme/app_text_styles.dart';
@@ -244,7 +245,12 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.dark.copyWith(
+        statusBarColor: Colors.transparent,
+        systemNavigationBarColor: Colors.transparent,
+      ),
+      child: GestureDetector(
       onTap: () {
         setState(() => _countryMenuOpen = false);
         FocusScope.of(context).unfocus();
@@ -543,8 +549,9 @@ class _LoginScreenState extends State<LoginScreen> {
             ),
           ),
         ),
-      ),
-    );
+      ), // Scaffold
+      ), // GestureDetector
+    ); // AnnotatedRegion
   }
 
   Widget _buildCountryList() {

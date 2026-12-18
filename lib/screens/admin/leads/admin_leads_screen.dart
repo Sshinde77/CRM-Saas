@@ -33,8 +33,13 @@ import '../quotations/admin_quotations_screen.dart';
 
 class AdminLeadsScreen extends StatefulWidget {
   final bool useSalesManagerShell;
+  final bool insideShell;
 
-  const AdminLeadsScreen({super.key, this.useSalesManagerShell = false});
+  const AdminLeadsScreen({
+    super.key,
+    this.useSalesManagerShell = false,
+    this.insideShell = false,
+  });
 
   @override
   State<AdminLeadsScreen> createState() => _AdminLeadsScreenState();
@@ -648,7 +653,7 @@ class _AdminLeadsScreenState extends State<AdminLeadsScreen> {
                 onSelect: _handleSalesManagerSidebarSelection,
               )
             : const AppDrawer(activeItem: 'Leads'),
-        bottomNavigationBar: widget.useSalesManagerShell
+        bottomNavigationBar: (widget.useSalesManagerShell && !widget.insideShell)
             ? const SalesManagerBottomNavigation(currentIndex: 1)
             : null,
         body: SafeArea(

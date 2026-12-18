@@ -21,7 +21,8 @@ import '../../../widgets/delivery/delivery_top_bar.dart';
 import '../../../widgets/sales_manager/sales_manager_shared_shell.dart';
 
 class AssignedDeliveriesScreen extends StatefulWidget {
-  const AssignedDeliveriesScreen({super.key});
+  final bool insideShell;
+  const AssignedDeliveriesScreen({super.key, this.insideShell = false});
 
   @override
   State<AssignedDeliveriesScreen> createState() =>
@@ -541,7 +542,7 @@ class _AssignedDeliveriesScreenState extends State<AssignedDeliveriesScreen> {
           : const DeliveryPartnerSidebar(
               currentRoute: AppRoutes.deliveryDeliveries,
             ),
-      bottomNavigationBar: useSalesManagerShell
+      bottomNavigationBar: (useSalesManagerShell || widget.insideShell)
           ? null
           : DeliveryBottomNavigation(
               currentIndex: 1,

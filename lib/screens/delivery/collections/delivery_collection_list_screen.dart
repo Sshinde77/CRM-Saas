@@ -25,7 +25,8 @@ import '../../shared/payment_collection_screen.dart';
 enum _TabKind { toCollect, collected, completed }
 
 class DeliveryCollectionListScreen extends StatefulWidget {
-  const DeliveryCollectionListScreen({super.key});
+  final bool insideShell;
+  const DeliveryCollectionListScreen({super.key, this.insideShell = false});
 
   @override
   State<DeliveryCollectionListScreen> createState() =>
@@ -104,6 +105,11 @@ class _DeliveryCollectionListScreenState
         .where(
           (r) => _normalizeCollectionStatus(r.collectionStatus) != 'voided',
         )
+        .where(
+          (r) =>
+              tab != _TabKind.toCollect ||
+              r.collectableAmount > 0,
+        )
         .toList();
 
     return _TabData(
@@ -168,10 +174,12 @@ class _DeliveryCollectionListScreenState
         drawer: const DeliveryPartnerSidebar(
           currentRoute: AppRoutes.deliveryCollections,
         ),
-        bottomNavigationBar: DeliveryBottomNavigation(
-          currentIndex: 4,
-          onCollectionCreated: _refresh,
-        ),
+        bottomNavigationBar: widget.insideShell
+            ? null
+            : DeliveryBottomNavigation(
+                currentIndex: 4,
+                onCollectionCreated: _refresh,
+              ),
         body: SafeArea(
           bottom: false,
           child: Column(

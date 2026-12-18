@@ -64,19 +64,39 @@ class _DeliveryCustomerDetailScreenState
     });
     try {
       final customer = await _api!.fetchCustomerById(widget.customerId);
-      final results = await Future.wait<Object>([
-        _api!.fetchCustomerLedger(customer.id),
-        _api!.fetchCustomerOrders(customer.id),
-        _api!.fetchCustomerPayments(customer.id),
-        _api!.fetchCustomerVisits(customer.id),
+      CustomerLedger? ledger;
+      var orders = <CustomerOrderRecord>[];
+      var payments = <CustomerPaymentRecord>[];
+      var visits = <CustomerVisitRecord>[];
+      await Future.wait([
+        () async {
+          try {
+            ledger = await _api!.fetchCustomerLedger(customer.id);
+          } catch (_) {}
+        }(),
+        () async {
+          try {
+            orders = await _api!.fetchCustomerOrders(customer.id);
+          } catch (_) {}
+        }(),
+        () async {
+          try {
+            payments = await _api!.fetchCustomerPayments(customer.id);
+          } catch (_) {}
+        }(),
+        () async {
+          try {
+            visits = await _api!.fetchCustomerVisits(customer.id);
+          } catch (_) {}
+        }(),
       ]);
       if (!mounted) return;
       setState(() {
         _customer = customer;
-        _ledger = results[0] as CustomerLedger;
-        _orders = results[1] as List<CustomerOrderRecord>;
-        _payments = results[2] as List<CustomerPaymentRecord>;
-        _visits = results[3] as List<CustomerVisitRecord>;
+        _ledger = ledger;
+        _orders = orders;
+        _payments = payments;
+        _visits = visits;
         _loading = false;
       });
     } catch (error) {
@@ -249,9 +269,6 @@ class _DeliveryCustomerDetailScreenState
   }
 
   Widget _tabBody(CustomerModel customer) {
-    if (_error != null) {
-      return _InlineError(onRetry: _load);
-    }
     if (_loading) {
       return AppSkeleton(
         child: Column(
@@ -1094,27 +1111,6 @@ class _ErrorState extends StatelessWidget {
   );
 }
 
-class _InlineError extends StatelessWidget {
-  final VoidCallback onRetry;
-  const _InlineError({required this.onRetry});
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 24),
-    child: Column(
-      children: [
-        const Text(
-          'Some activity could not be loaded.',
-          style: AppTextStyles.secondary,
-        ),
-        TextButton.icon(
-          onPressed: onRetry,
-          icon: const Icon(Icons.refresh_rounded, size: 18),
-          label: const Text('Retry'),
-        ),
-      ],
-    ),
-  );
-}
 
 BoxDecoration _cardDecoration() => BoxDecoration(
   color: AppColors.surface,
