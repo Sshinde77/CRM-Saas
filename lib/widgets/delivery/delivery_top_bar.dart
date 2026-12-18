@@ -1,5 +1,6 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../constants/app_colors.dart';
 import '../../core/theme/app_text_styles.dart';
@@ -166,7 +167,12 @@ class _DeliveryTopBarState extends State<DeliveryTopBar> {
   Widget build(BuildContext context) {
     final subtitle = widget.subtitle?.trim();
 
-    return Container(
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light.copyWith(
+        statusBarColor: Colors.transparent,
+        systemNavigationBarColor: Colors.transparent,
+      ),
+      child: Container(
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
       decoration: const BoxDecoration(
@@ -270,7 +276,8 @@ class _DeliveryTopBarState extends State<DeliveryTopBar> {
           ),
         ),
       ),
-    );
+    ), // Container
+    ); // AnnotatedRegion
   }
 }
 

@@ -24,7 +24,8 @@ import '../performance/sales_manager_performance_screen.dart';
 import '../stock/sales_manager_stock_screen.dart';
 
 class SalesManagerVisitsScreen extends StatefulWidget {
-  const SalesManagerVisitsScreen({super.key});
+  final bool insideShell;
+  const SalesManagerVisitsScreen({super.key, this.insideShell = false});
 
   @override
   State<SalesManagerVisitsScreen> createState() =>
@@ -248,7 +249,9 @@ class _SalesManagerVisitsScreenState extends State<SalesManagerVisitsScreen> {
         onSelect: _handleSidebarSelection,
         currentPage: 'Visits',
       ),
-      bottomNavigationBar: const SalesManagerBottomNavigation(currentIndex: 4),
+      bottomNavigationBar: widget.insideShell
+          ? null
+          : const SalesManagerBottomNavigation(currentIndex: 4),
       body: SafeArea(
         bottom: false,
         child: Column(

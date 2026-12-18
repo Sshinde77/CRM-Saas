@@ -12,11 +12,13 @@ import '../sales_manager/sales_manager_shared_shell.dart';
 class DeliveryBottomNavigation extends StatelessWidget {
   final int currentIndex;
   final Future<void> Function()? onCollectionCreated;
+  final void Function(int index)? onTabSelected;
 
   const DeliveryBottomNavigation({
     required this.currentIndex,
     super.key,
     this.onCollectionCreated,
+    this.onTabSelected,
   });
 
   void _navigate(BuildContext context, int index) {
@@ -25,6 +27,10 @@ class DeliveryBottomNavigation extends StatelessWidget {
       return;
     }
     if (index == currentIndex) return;
+    if (onTabSelected != null) {
+      onTabSelected!(index);
+      return;
+    }
     final route = switch (index) {
       0 => AppRoutes.deliveryDashboard,
       1 => AppRoutes.deliveryDeliveries,
@@ -133,7 +139,9 @@ class DeliveryBottomNavigation extends StatelessWidget {
         MaterialPageRoute(builder: (_) => const PaymentCollectionScreen()),
       );
       if (result == true && context.mounted) {
-        if (currentIndex == 4 && onCollectionCreated != null) {
+        if (onTabSelected != null) {
+          onTabSelected!(4);
+        } else if (currentIndex == 4 && onCollectionCreated != null) {
           await onCollectionCreated!();
         } else {
           Navigator.of(
@@ -157,7 +165,9 @@ class DeliveryBottomNavigation extends StatelessWidget {
         ),
       );
       if (result == true && context.mounted) {
-        if (!isSalesManagerSession(context)) {
+        if (onTabSelected != null) {
+          onTabSelected!(1);
+        } else if (!isSalesManagerSession(context)) {
           Navigator.of(
             context,
           ).pushReplacementNamed(AppRoutes.deliveryDeliveries);

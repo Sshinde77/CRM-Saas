@@ -167,6 +167,16 @@ class ApiEndpoints {
   static const String brandsList = '/brands';
   static const String productsList = '/products';
 
+  static const String ordersWhatsappHistoryTemplate =
+      '/orders/{order_id}/whatsapp';
+  static const String ordersWhatsappInvoiceTemplate =
+      '/orders/{order_id}/whatsapp/invoice';
+  static const String ordersWhatsappReceiptTemplate =
+      '/orders/{order_id}/whatsapp/receipt';
+  static const String invoicesPdfTemplate = '/invoices/{invoice_id}/pdf';
+  static const String ordersPaymentReceiptPdfTemplate =
+      '/orders/{order_id}/payments/{payment_id}/receipt/pdf';
+
   static const String usersList = '/users';
   static const String usersAssignable = '/users/assignable';
   static const String usersCreate = '/users';
@@ -338,4 +348,21 @@ class ApiEndpoints {
 
   static String usersResetPassword(String userId) =>
       usersResetPasswordTemplate.replaceFirst('{user_id}', userId);
+
+  static String ordersWhatsappHistory(String orderId) =>
+      ordersWhatsappHistoryTemplate.replaceFirst('{order_id}', orderId);
+
+  static String ordersWhatsappInvoice(String orderId) =>
+      ordersWhatsappInvoiceTemplate.replaceFirst('{order_id}', orderId);
+
+  static String ordersWhatsappReceipt(String orderId) =>
+      ordersWhatsappReceiptTemplate.replaceFirst('{order_id}', orderId);
+
+  static String invoicesPdf(String invoiceId) =>
+      invoicesPdfTemplate.replaceFirst('{invoice_id}', invoiceId);
+
+  static String ordersPaymentReceiptPdf(String orderId, String paymentId) =>
+      ordersPaymentReceiptPdfTemplate
+          .replaceFirst('{order_id}', orderId)
+          .replaceFirst('{payment_id}', paymentId);
 }

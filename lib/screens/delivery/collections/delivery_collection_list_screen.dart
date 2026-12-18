@@ -25,7 +25,8 @@ import '../../shared/payment_collection_screen.dart';
 enum _TabKind { toCollect, collected, completed }
 
 class DeliveryCollectionListScreen extends StatefulWidget {
-  const DeliveryCollectionListScreen({super.key});
+  final bool insideShell;
+  const DeliveryCollectionListScreen({super.key, this.insideShell = false});
 
   @override
   State<DeliveryCollectionListScreen> createState() =>
@@ -104,6 +105,11 @@ class _DeliveryCollectionListScreenState
         .where(
           (r) => _normalizeCollectionStatus(r.collectionStatus) != 'voided',
         )
+        .where(
+          (r) =>
+              tab != _TabKind.toCollect ||
+              r.collectableAmount > 0,
+        )
         .toList();
 
     return _TabData(
@@ -128,7 +134,10 @@ class _DeliveryCollectionListScreenState
   void _onTabSelected(_TabKind tab) {
     if (_activeTab == tab) return;
     _paginations[tab]!.reset();
-    setState(() => _activeTab = tab);
+    setState(() {
+      _activeTab = tab;
+      _futures.remove(tab); // ensure loading state; never show another tab's data
+    });
     _loadTab(tab);
   }
 
@@ -165,10 +174,12 @@ class _DeliveryCollectionListScreenState
         drawer: const DeliveryPartnerSidebar(
           currentRoute: AppRoutes.deliveryCollections,
         ),
-        bottomNavigationBar: DeliveryBottomNavigation(
-          currentIndex: 4,
-          onCollectionCreated: _refresh,
-        ),
+        bottomNavigationBar: widget.insideShell
+            ? null
+            : DeliveryBottomNavigation(
+                currentIndex: 4,
+                onCollectionCreated: _refresh,
+              ),
         body: SafeArea(
           bottom: false,
           child: Column(
@@ -246,6 +257,7 @@ class _DeliveryCollectionListScreenState
       );
     }
     return FutureBuilder<_TabData>(
+      key: ValueKey(_activeTab.name),
       future: future,
       builder: (context, snapshot) {
         final loading =
@@ -453,46 +465,43 @@ class _SummaryCard extends StatelessWidget {
             background: AppColors.deliveryRedSoft,
           ),
           const SizedBox(height: 10),
-          GridView.builder(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            itemCount: showProcessing ? 3 : 2,
-            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: showProcessing ? 3 : 2,
-              childAspectRatio: showProcessing ? 2.2 : 2.7,
-              crossAxisSpacing: 8,
-              mainAxisSpacing: 8,
-            ),
-            itemBuilder: (_, i) {
-              final tiles = [
-                _CollectionInfo(
-                  icon: Icons.people_outline_rounded,
-                  label: 'Customers',
-                  value: '$customerCount',
-                  color: AppColors.deliveryBlue,
-                  background: AppColors.deliveryBlueSoft,
+          Builder(builder: (_) {
+            final tiles = <_CollectionInfo>[
+              _CollectionInfo(
+                icon: Icons.people_outline_rounded,
+                label: 'Customers',
+                value: '$customerCount',
+                color: AppColors.deliveryBlue,
+                background: AppColors.deliveryBlueSoft,
+              ),
+              _CollectionInfo(
+                icon: Icons.account_balance_wallet_outlined,
+                label: 'Outstanding',
+                value: _formatMoney(
+                  outstanding > 0 ? outstanding : amountToCollect,
                 ),
+                color: AppColors.deliveryOrange,
+                background: AppColors.deliveryOrangeSoft,
+              ),
+              if (showProcessing)
                 _CollectionInfo(
-                  icon: Icons.account_balance_wallet_outlined,
-                  label: 'Outstanding',
-                  value: _formatMoney(
-                    outstanding > 0 ? outstanding : amountToCollect,
-                  ),
-                  color: AppColors.deliveryOrange,
-                  background: AppColors.deliveryOrangeSoft,
+                  icon: Icons.pending_actions_outlined,
+                  label: 'Processing',
+                  value: _formatMoney(processing),
+                  color: AppColors.deliveryGreen,
+                  background: AppColors.deliveryGreenSoft,
                 ),
-                if (showProcessing)
-                  _CollectionInfo(
-                    icon: Icons.pending_actions_outlined,
-                    label: 'Processing',
-                    value: _formatMoney(processing),
-                    color: AppColors.deliveryGreen,
-                    background: AppColors.deliveryGreenSoft,
-                  ),
-              ];
-              return _CollectionMetricTile(info: tiles[i]);
-            },
-          ),
+            ];
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (var i = 0; i < tiles.length; i++) ...[
+                  if (i > 0) const SizedBox(width: 8),
+                  Expanded(child: _CollectionMetricTile(info: tiles[i])),
+                ],
+              ],
+            );
+          }),
         ],
       ),
     );
@@ -519,42 +528,45 @@ class _SummaryCard extends StatelessWidget {
             background: AppColors.deliveryGreenSoft,
           ),
           const SizedBox(height: 10),
-          GridView.builder(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            itemCount: 3,
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 3,
-              childAspectRatio: 2.2,
-              crossAxisSpacing: 8,
-              mainAxisSpacing: 8,
-            ),
-            itemBuilder: (_, i) {
-              final tiles = [
-                _CollectionInfo(
-                  icon: Icons.receipt_long_outlined,
-                  label: 'Payments',
-                  value: '$count',
-                  color: AppColors.deliveryBlue,
-                  background: AppColors.deliveryBlueSoft,
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: _CollectionMetricTile(
+                  info: _CollectionInfo(
+                    icon: Icons.receipt_long_outlined,
+                    label: 'Payments',
+                    value: '$count',
+                    color: AppColors.deliveryBlue,
+                    background: AppColors.deliveryBlueSoft,
+                  ),
                 ),
-                _CollectionInfo(
-                  icon: Icons.account_balance_wallet_outlined,
-                  label: 'Cash',
-                  value: _formatMoney(cash),
-                  color: AppColors.deliveryOrange,
-                  background: AppColors.deliveryOrangeSoft,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _CollectionMetricTile(
+                  info: _CollectionInfo(
+                    icon: Icons.account_balance_wallet_outlined,
+                    label: 'Cash',
+                    value: _formatMoney(cash),
+                    color: AppColors.deliveryOrange,
+                    background: AppColors.deliveryOrangeSoft,
+                  ),
                 ),
-                _CollectionInfo(
-                  icon: Icons.account_balance_outlined,
-                  label: 'Bank',
-                  value: _formatMoney(bank),
-                  color: AppColors.deliveryBlue,
-                  background: AppColors.deliveryBlueSoft,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _CollectionMetricTile(
+                  info: _CollectionInfo(
+                    icon: Icons.account_balance_outlined,
+                    label: 'Bank',
+                    value: _formatMoney(bank),
+                    color: AppColors.deliveryBlue,
+                    background: AppColors.deliveryBlueSoft,
+                  ),
                 ),
-              ];
-              return _CollectionMetricTile(info: tiles[i]);
-            },
+              ),
+            ],
           ),
         ],
       ),
@@ -665,11 +677,9 @@ class _ToCollectTile extends StatelessWidget {
                         ),
                       ],
                       const SizedBox(height: 6),
-                      if (record.outstandingAmount > record.collectableAmount &&
-                          record.outstandingAmount > 0)
+                      if (record.outstandingAmount > 0)
                         Text(
                           'Outstanding: ${_formatMoney(record.outstandingAmount)}',
-                          maxLines: 1,
                           style: AppTextStyles.small.copyWith(
                             color: AppColors.textMuted,
                           ),
@@ -684,7 +694,6 @@ class _ToCollectTile extends StatelessWidget {
                         ),
                       Text(
                         '${_formatMoney(record.collectableAmount)} to collect',
-                        maxLines: 1,
                         style: AppTextStyles.bodyStrong.copyWith(color: accent),
                       ),
                     ],
@@ -1137,39 +1146,49 @@ class _CollectionMetricTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
       decoration: BoxDecoration(
         color: info.background,
         borderRadius: BorderRadius.circular(9),
         border: Border.all(color: info.color.withValues(alpha: 0.12)),
       ),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          _MiniIcon(
-            icon: info.icon,
-            color: info.color,
-            background: AppColors.surface,
+          Container(
+            width: 28,
+            height: 28,
+            decoration: BoxDecoration(
+              color: AppColors.surface,
+              borderRadius: BorderRadius.circular(AppSizes.controlRadius),
+            ),
+            child: Icon(info.icon, color: info.color, size: 14),
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 6),
           Expanded(
             child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
+              mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  info.value,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppTextStyles.cardTitle.copyWith(
-                    color: AppColors.deliveryInk,
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    info.value,
+                    style: AppTextStyles.cardTitle.copyWith(
+                      color: AppColors.deliveryInk,
+                    ),
                   ),
                 ),
-                const SizedBox(height: 3),
-                Text(
-                  info.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppTextStyles.small,
+                const SizedBox(height: 2),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    info.label,
+                    maxLines: 1,
+                    style: AppTextStyles.small,
+                  ),
                 ),
               ],
             ),

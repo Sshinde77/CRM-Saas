@@ -1162,6 +1162,133 @@ class ApiService {
     );
   }
 
+  Future<Map<String, dynamic>> fetchOrderWhatsAppHistory(
+    String orderId,
+  ) async {
+    final id = orderId.trim();
+    if (id.isEmpty) {
+      throw const ApiException(message: 'Missing order id.');
+    }
+    // Always bypass the GET cache: automatic rows are created by other endpoints
+    // (/deliveries, /customers) so the cache would hide new rows.
+    final response = await _sendUncached(
+      method: 'GET',
+      endpoint: ApiEndpoints.ordersWhatsappHistory(id),
+      requiresAuth: true,
+    );
+    return _requireDecodedMap(
+      response.body.trim(),
+      fallbackMessage: 'Unable to load WhatsApp history.',
+    );
+  }
+
+  Future<List<int>> downloadInvoicePdf(
+    String invoiceId, {
+    String format = 'detailed',
+  }) async {
+    final id = invoiceId.trim();
+    if (id.isEmpty) {
+      throw const ApiException(message: 'Missing invoice id.');
+    }
+    final response = await _sendUncached(
+      method: 'GET',
+      endpoint: ApiEndpoints.invoicesPdf(id),
+      requiresAuth: true,
+      queryParameters: {'format': format},
+      timeout: const Duration(seconds: 60),
+    );
+    if (response.statusCode != 200) {
+      final detail = _extractDetailText(response.body, 'The invoice PDF could not be loaded.');
+      throw ApiException(statusCode: response.statusCode, message: detail);
+    }
+    return response.bodyBytes;
+  }
+
+  Future<List<int>> downloadPaymentReceiptPdf(
+    String orderId,
+    String paymentId,
+  ) async {
+    final oid = orderId.trim();
+    final pid = paymentId.trim();
+    if (oid.isEmpty) throw const ApiException(message: 'Missing order id.');
+    if (pid.isEmpty) throw const ApiException(message: 'Missing payment id.');
+    final response = await _sendUncached(
+      method: 'GET',
+      endpoint: ApiEndpoints.ordersPaymentReceiptPdf(oid, pid),
+      requiresAuth: true,
+      timeout: const Duration(seconds: 60),
+    );
+    if (response.statusCode != 200) {
+      final detail = _extractDetailText(response.body, 'The receipt PDF could not be loaded.');
+      throw ApiException(statusCode: response.statusCode, message: detail);
+    }
+    return response.bodyBytes;
+  }
+
+  String _extractDetailText(String body, String fallback) {
+    try {
+      final d = _tryDecodeBody(body.trim());
+      if (d is Map) {
+        final detail = d['detail'];
+        if (detail is String && detail.isNotEmpty) return detail;
+        if (detail is Map && detail['message'] is String) return detail['message'] as String;
+        if (detail is List) {
+          final msgs = detail.map((e) => e is Map ? '${e['msg']}' : '$e').where((s) => s.isNotEmpty);
+          if (msgs.isNotEmpty) return msgs.join(', ');
+        }
+        final msg = d['message'];
+        if (msg is String && msg.isNotEmpty) return msg;
+      }
+    } catch (_) {}
+    return fallback;
+  }
+
+  // Sends the latest invoice (or a specific one when invoiceId is supplied).
+  // HTTP 200 can still carry status "failed" or "skipped" — check "status"/"error".
+  Future<Map<String, dynamic>> resendOrderInvoice({
+    required String orderId,
+    String? invoiceId,
+  }) async {
+    final id = orderId.trim();
+    if (id.isEmpty) {
+      throw const ApiException(message: 'Missing order id.');
+    }
+    final response = await _send(
+      method: 'POST',
+      endpoint: ApiEndpoints.ordersWhatsappInvoice(id),
+      requiresAuth: true,
+      body: invoiceId != null ? {'invoice_id': invoiceId} : {},
+      timeout: const Duration(seconds: 60),
+    );
+    return _requireDecodedMap(
+      response.body.trim(),
+      fallbackMessage: 'Failed to send invoice on WhatsApp.',
+    );
+  }
+
+  // Returns the WhatsApp history row. HTTP 200 can still carry status "failed"
+  // or "skipped" — always check the returned map's "status" and "error" fields.
+  Future<Map<String, dynamic>> resendOrderReceipt({
+    required String orderId,
+    required String paymentId,
+  }) async {
+    final id = orderId.trim();
+    if (id.isEmpty) {
+      throw const ApiException(message: 'Missing order id.');
+    }
+    final response = await _send(
+      method: 'POST',
+      endpoint: ApiEndpoints.ordersWhatsappReceipt(id),
+      requiresAuth: true,
+      body: {'payment_id': paymentId},
+      timeout: const Duration(seconds: 60),
+    );
+    return _requireDecodedMap(
+      response.body.trim(),
+      fallbackMessage: 'Failed to resend receipt on WhatsApp.',
+    );
+  }
+
   Future<DeliveryDetail> fetchDeliveryById(String deliveryId) async {
     final id = deliveryId.trim();
     if (id.isEmpty) {
@@ -1250,6 +1377,7 @@ class ApiService {
       endpoint: ApiEndpoints.deliveriesConfirm(id),
       requiresAuth: true,
       body: payload,
+      timeout: const Duration(seconds: 60),
     );
     return _extractDeliveryPayload(
       response.body.trim(),

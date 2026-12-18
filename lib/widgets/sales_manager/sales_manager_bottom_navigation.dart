@@ -12,8 +12,13 @@ import '../../screens/sales_manager/visits/sales_manager_visits_screen.dart';
 
 class SalesManagerBottomNavigation extends StatelessWidget {
   final int currentIndex;
+  final void Function(int index)? onTabSelected;
 
-  const SalesManagerBottomNavigation({required this.currentIndex, super.key});
+  const SalesManagerBottomNavigation({
+    required this.currentIndex,
+    super.key,
+    this.onTabSelected,
+  });
 
   void _navigate(BuildContext context, int index) {
     if (index == 2) {
@@ -21,6 +26,10 @@ class SalesManagerBottomNavigation extends StatelessWidget {
       return;
     }
     if (index == currentIndex) return;
+    if (onTabSelected != null) {
+      onTabSelected!(index);
+      return;
+    }
 
     final destination = switch (index) {
       0 => const SalesManagerDashboardScreen(),

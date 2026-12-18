@@ -25,7 +25,8 @@ import '../stock/sales_manager_stock_screen.dart';
 import '../visits/sales_manager_visits_screen.dart';
 
 class SalesManagerDashboardScreen extends StatefulWidget {
-  const SalesManagerDashboardScreen({super.key});
+  final bool insideShell;
+  const SalesManagerDashboardScreen({super.key, this.insideShell = false});
 
   @override
   State<SalesManagerDashboardScreen> createState() =>
@@ -238,9 +239,9 @@ class _SalesManagerDashboardScreenState
           onSelect: _handleSidebarSelection,
           currentPage: 'Dashboard',
         ),
-        bottomNavigationBar: const SalesManagerBottomNavigation(
-          currentIndex: 0,
-        ),
+        bottomNavigationBar: widget.insideShell
+            ? null
+            : const SalesManagerBottomNavigation(currentIndex: 0),
         floatingActionButton: FutureBuilder<_DashboardData>(
           future: _future,
           builder: (context, snapshot) {

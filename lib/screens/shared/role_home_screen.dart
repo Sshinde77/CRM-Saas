@@ -4,8 +4,8 @@ import '../../core/roles/app_role.dart';
 import '../../providers/api_provider.dart';
 import '../accountant/dashboard/accountant_dashboard_screen.dart';
 import '../admin/dashboard/admin_dashboard_screen.dart';
-import '../delivery/dashboard/delivery_dashboard_screen.dart';
-import '../sales_manager/dashboard/sales_manager_dashboard_screen.dart';
+import '../../widgets/delivery/delivery_shell.dart';
+import '../../widgets/sales_manager/sales_manager_shell.dart';
 import '../super_admin/dashboard/super_admin_dashboard_screen.dart';
 import 'role_workspace_screen.dart';
 
@@ -29,9 +29,9 @@ class RoleHomeScreen extends StatelessWidget {
       case AppRole.admin:
         return const AdminDashboardScreen();
       case AppRole.salesManager:
-        return const SalesManagerDashboardScreen();
+        return const SalesManagerShell();
       case AppRole.delivery:
-        return const DeliveryDashboardScreen();
+        return const DeliveryShell();
       case AppRole.accountant:
         return const AccountantDashboardScreen();
       case AppRole.unknown:

@@ -21,7 +21,8 @@ import '../../../widgets/delivery/delivery_top_bar.dart';
 import '../../../widgets/sales_manager/sales_manager_shared_shell.dart';
 
 class AssignedDeliveriesScreen extends StatefulWidget {
-  const AssignedDeliveriesScreen({super.key});
+  final bool insideShell;
+  const AssignedDeliveriesScreen({super.key, this.insideShell = false});
 
   @override
   State<AssignedDeliveriesScreen> createState() =>
@@ -541,7 +542,7 @@ class _AssignedDeliveriesScreenState extends State<AssignedDeliveriesScreen> {
           : const DeliveryPartnerSidebar(
               currentRoute: AppRoutes.deliveryDeliveries,
             ),
-      bottomNavigationBar: useSalesManagerShell
+      bottomNavigationBar: (useSalesManagerShell || widget.insideShell)
           ? null
           : DeliveryBottomNavigation(
               currentIndex: 1,
@@ -1797,6 +1798,9 @@ class _AssignedDelivery {
   final String internalStatus;
   final DateTime? scheduledDate;
   final double amountDue;
+  // Order total from the list API (order_amount / total_amount). Used as a
+  // display fallback for delivered cards where amountDue is 0 (all collected).
+  final double orderAmount;
   final int items;
   final String vehicleNumber;
   final String warehouseName;
@@ -1817,6 +1821,7 @@ class _AssignedDelivery {
     required this.internalStatus,
     required this.scheduledDate,
     required this.amountDue,
+    this.orderAmount = 0,
     required this.items,
     required this.vehicleNumber,
     required this.warehouseName,
@@ -1972,6 +1977,14 @@ class _AssignedDelivery {
         'due_amount',
         'due',
         'balance_amount',
+      ]),
+      orderAmount: _readDouble(json, const [
+        'order_amount',
+        'orderAmount',
+        'total_amount',
+        'totalAmount',
+        'order_total',
+        'orderTotal',
       ]),
       items:
           _readInt(json, const ['items', 'item_count', 'items_count']) ??
@@ -2139,6 +2152,7 @@ class _AssignedDelivery {
       internalStatus: internalStatus,
       scheduledDate: scheduledDate,
       amountDue: amountDue,
+      orderAmount: orderAmount,
       items: items,
       vehicleNumber: vehicleNumber,
       warehouseName: warehouseName,
@@ -2232,20 +2246,29 @@ class _AssignedDelivery {
     return '$hour:$minute $period';
   }
 
-  String get formattedAmountDue => _formatMoney(amountDue);
+  String get formattedAmountDue {
+    if (amountDue > 0) return _formatMoney(amountDue);
+    final isDelivered = status == 'delivered' || status == 'completed';
+    if (isDelivered && orderAmount > 0) return _formatMoney(orderAmount);
+    return _formatMoney(amountDue);
+  }
 
   String get paymentLabel {
-    return switch (paymentMode) {
-      'upi' => 'UPI Payment',
-      'wallet' => 'Wallet',
-      'debit_card' => 'Debit Card',
-      'credit_card' => 'Credit Card',
-      'card' => 'Card',
-      'cash' || 'cod' => 'Cash',
-      'bank_transfer' => 'Bank Transfer',
-      _ =>
-        paymentMode.isEmpty ? 'Payment pending' : statusLabelFor(paymentMode),
-    };
+    if (paymentMode.isNotEmpty) {
+      return switch (paymentMode) {
+        'upi' => 'UPI Payment',
+        'wallet' => 'Wallet',
+        'debit_card' => 'Debit Card',
+        'credit_card' => 'Credit Card',
+        'card' => 'Card',
+        'cash' || 'cod' => 'Cash',
+        'bank_transfer' => 'Bank Transfer',
+        _ => statusLabelFor(paymentMode),
+      };
+    }
+    final isDelivered = status == 'delivered' || status == 'completed';
+    if (isDelivered && amountDue <= 0) return 'Paid';
+    return 'Payment pending';
   }
 
   IconData get paymentIcon {

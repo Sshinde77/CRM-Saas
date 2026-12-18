@@ -17,7 +17,8 @@ import '../../../widgets/app_skeleton.dart';
 import 'delivery_company_orders_screen.dart';
 
 class DeliveryDashboardScreen extends StatefulWidget {
-  const DeliveryDashboardScreen({super.key});
+  final bool insideShell;
+  const DeliveryDashboardScreen({super.key, this.insideShell = false});
 
   @override
   State<DeliveryDashboardScreen> createState() =>
@@ -174,10 +175,12 @@ class _DeliveryDashboardScreenState extends State<DeliveryDashboardScreen> {
       drawer: const DeliveryPartnerSidebar(
         currentRoute: AppRoutes.deliveryDashboard,
       ),
-      bottomNavigationBar: DeliveryBottomNavigation(
-        currentIndex: 0,
-        onCollectionCreated: _refresh,
-      ),
+      bottomNavigationBar: widget.insideShell
+          ? null
+          : DeliveryBottomNavigation(
+              currentIndex: 0,
+              onCollectionCreated: _refresh,
+            ),
       floatingActionButton: FutureBuilder<_DashboardData>(
         future: _dashboardFuture,
         builder: (context, snapshot) {

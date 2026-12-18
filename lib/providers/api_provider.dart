@@ -270,7 +270,7 @@ class ApiProvider extends ChangeNotifier {
     _errorMessage = null;
 
     try {
-      final customers = await _apiService.fetchCustomers(
+      return await _apiService.fetchCustomers(
         pagination: pagination,
         search: search,
         category: category,
@@ -278,11 +278,8 @@ class ApiProvider extends ChangeNotifier {
         assignedSalesOfficerId: assignedSalesOfficerId,
         hasCollectable: hasCollectable,
       );
-      notifyListeners();
-      return customers;
     } catch (error) {
       _errorMessage = error.toString();
-      notifyListeners();
       rethrow;
     } finally {
       _setLoading(false);
@@ -372,6 +369,44 @@ class ApiProvider extends ChangeNotifier {
     required Map<String, dynamic> payload,
   }) {
     return _apiService.confirmOrderPickup(orderId: orderId, payload: payload);
+  }
+
+  Future<Map<String, dynamic>> fetchOrderWhatsAppHistory(String orderId) {
+    return _apiService.fetchOrderWhatsAppHistory(orderId);
+  }
+
+  Future<Map<String, dynamic>> resendOrderInvoice({
+    required String orderId,
+    String? invoiceId,
+  }) {
+    return _apiService.resendOrderInvoice(
+      orderId: orderId,
+      invoiceId: invoiceId,
+    );
+  }
+
+  Future<Map<String, dynamic>> resendOrderReceipt({
+    required String orderId,
+    required String paymentId,
+  }) {
+    return _apiService.resendOrderReceipt(
+      orderId: orderId,
+      paymentId: paymentId,
+    );
+  }
+
+  Future<List<int>> downloadInvoicePdf(
+    String invoiceId, {
+    String format = 'detailed',
+  }) {
+    return _apiService.downloadInvoicePdf(invoiceId, format: format);
+  }
+
+  Future<List<int>> downloadPaymentReceiptPdf(
+    String orderId,
+    String paymentId,
+  ) {
+    return _apiService.downloadPaymentReceiptPdf(orderId, paymentId);
   }
 
   Future<Map<String, dynamic>> fetchDeliveryPartnerDashboard() {
@@ -878,12 +913,9 @@ class ApiProvider extends ChangeNotifier {
     _errorMessage = null;
 
     try {
-      final customer = await _apiService.fetchCustomerById(customerId);
-      notifyListeners();
-      return customer;
+      return await _apiService.fetchCustomerById(customerId);
     } catch (error) {
       _errorMessage = error.toString();
-      notifyListeners();
       rethrow;
     } finally {
       _setLoading(false);
@@ -895,12 +927,9 @@ class ApiProvider extends ChangeNotifier {
     _errorMessage = null;
 
     try {
-      final ledger = await _apiService.fetchCustomerLedger(customerId);
-      notifyListeners();
-      return ledger;
+      return await _apiService.fetchCustomerLedger(customerId);
     } catch (error) {
       _errorMessage = error.toString();
-      notifyListeners();
       rethrow;
     } finally {
       _setLoading(false);
@@ -914,12 +943,9 @@ class ApiProvider extends ChangeNotifier {
     _errorMessage = null;
 
     try {
-      final orders = await _apiService.fetchCustomerOrders(customerId);
-      notifyListeners();
-      return orders;
+      return await _apiService.fetchCustomerOrders(customerId);
     } catch (error) {
       _errorMessage = error.toString();
-      notifyListeners();
       rethrow;
     } finally {
       _setLoading(false);
@@ -933,12 +959,9 @@ class ApiProvider extends ChangeNotifier {
     _errorMessage = null;
 
     try {
-      final payments = await _apiService.fetchCustomerPayments(customerId);
-      notifyListeners();
-      return payments;
+      return await _apiService.fetchCustomerPayments(customerId);
     } catch (error) {
       _errorMessage = error.toString();
-      notifyListeners();
       rethrow;
     } finally {
       _setLoading(false);

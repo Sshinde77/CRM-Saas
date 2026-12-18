@@ -398,6 +398,7 @@ class DeliveryDetailItem {
   final String productId;
   final String productName;
   final String variant;
+  final String sku;
   final String imageUrl;
   final int planned;
   final int picked;
@@ -405,6 +406,8 @@ class DeliveryDetailItem {
   final int delivered;
   final int pending;
   final double unitPrice;
+  final double discountPercent;
+  final double taxRate;
   final double amount;
   final String batch;
   final String expiry;
@@ -414,6 +417,7 @@ class DeliveryDetailItem {
     required this.productId,
     required this.productName,
     required this.variant,
+    this.sku = '',
     required this.imageUrl,
     required this.planned,
     required this.picked,
@@ -421,30 +425,43 @@ class DeliveryDetailItem {
     required this.delivered,
     required this.pending,
     this.unitPrice = 0,
+    this.discountPercent = 0,
+    this.taxRate = 0,
     this.amount = 0,
     required this.batch,
     required this.expiry,
   });
 
+  /// Unit price adjusted for discount and tax — the effective per-unit cost.
+  double get effectiveUnitPrice =>
+      unitPrice * (1 - discountPercent / 100) * (1 + taxRate / 100);
+
   factory DeliveryDetailItem.fromJson(Map<String, dynamic> json) {
     final product = _map(json['product']) ?? const {};
-    final variant = _map(json['variant']) ?? const {};
+    final variantMap = _map(json['variant']) ?? const {};
     final planned = _int(
       json['planned'] ?? json['planned_quantity'] ?? json['quantity'],
     );
     final delivered = _int(json['delivered'] ?? json['delivered_quantity']);
+    // Prefer the locked order price from the delivery line; fall back to the
+    // catalogue product price only when the line does not carry a price at all.
     final unitPrice = _number(
       json['unit_price'] ??
           json['unitPrice'] ??
-          json['price'] ??
           product['price'],
     );
+    final discountPercent = _number(
+      json['discount_percent'] ?? json['discountPercent'],
+    );
+    final taxRate = _number(json['tax_rate'] ?? json['taxRate']);
     final amount = _number(
       json['amount'] ??
           json['line_total'] ??
           json['lineTotal'] ??
           json['total'],
     );
+    final effectiveUp =
+        unitPrice * (1 - discountPercent / 100) * (1 + taxRate / 100);
     return DeliveryDetailItem(
       id: _text(json, const ['id', 'delivery_item_id', '_id']),
       productId: _text(json, const [
@@ -460,7 +477,8 @@ class DeliveryDetailItem {
         'variant_name',
         'variantName',
         'variant',
-      ], fallback: _text(variant, const ['name', 'title'])),
+      ], fallback: _text(variantMap, const ['name', 'title'])),
+      sku: _text(json, const ['sku', 'variant_sku', 'variantSku']),
       imageUrl: productImageUrlFromJson(json) ?? '',
       planned: planned,
       picked: _int(
@@ -477,7 +495,10 @@ class DeliveryDetailItem {
         fallback: mathMax(0, planned - delivered),
       ),
       unitPrice: unitPrice,
-      amount: amount > 0 ? amount : unitPrice * planned,
+      discountPercent: discountPercent,
+      taxRate: taxRate,
+      // Use backend line_total when present; otherwise derive from delivered qty.
+      amount: amount > 0 ? amount : effectiveUp * delivered,
       batch: _text(json, const ['batch', 'batch_number', 'batchNumber']),
       expiry: _text(json, const ['expiry', 'expiry_date', 'expiryDate']),
     );

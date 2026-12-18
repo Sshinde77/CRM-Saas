@@ -16,7 +16,8 @@ import '../../../widgets/sales_manager/sales_manager_shared_shell.dart';
 import 'delivery_attendance_calendar_screen.dart';
 
 class DeliveryAttendanceScreen extends StatefulWidget {
-  const DeliveryAttendanceScreen({super.key});
+  final bool insideShell;
+  const DeliveryAttendanceScreen({super.key, this.insideShell = false});
 
   @override
   State<DeliveryAttendanceScreen> createState() =>
@@ -129,7 +130,7 @@ class _DeliveryAttendanceScreenState extends State<DeliveryAttendanceScreen> {
           : const DeliveryPartnerSidebar(
               currentRoute: AppRoutes.deliveryAttendance,
             ),
-      bottomNavigationBar: useSalesManagerShell
+      bottomNavigationBar: (useSalesManagerShell || widget.insideShell)
           ? null
           : DeliveryBottomNavigation(
               currentIndex: 3,
