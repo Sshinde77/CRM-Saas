@@ -1266,6 +1266,29 @@ class ApiService {
     );
   }
 
+  // Delivery-partner invoice resend (restricted route). Same response shape as
+  // resendOrderInvoice. 429 RESEND_TOO_SOON = one send per order per 30 s.
+  Future<Map<String, dynamic>> resendDeliveryOrderInvoice({
+    required String orderId,
+    String? invoiceId,
+  }) async {
+    final id = orderId.trim();
+    if (id.isEmpty) {
+      throw const ApiException(message: 'Missing order id.');
+    }
+    final response = await _send(
+      method: 'POST',
+      endpoint: ApiEndpoints.deliveryOrdersWhatsappInvoice(id),
+      requiresAuth: true,
+      body: invoiceId != null ? {'invoice_id': invoiceId} : {},
+      timeout: const Duration(seconds: 60),
+    );
+    return _requireDecodedMap(
+      response.body.trim(),
+      fallbackMessage: 'Failed to send invoice on WhatsApp.',
+    );
+  }
+
   // Returns the WhatsApp history row. HTTP 200 can still carry status "failed"
   // or "skipped" — always check the returned map's "status" and "error" fields.
   Future<Map<String, dynamic>> resendOrderReceipt({
@@ -1681,6 +1704,24 @@ class ApiService {
           [decoded];
     }
     throw const ApiException(message: 'Invalid vehicle stock response.');
+  }
+
+  /// Confirms a draft/pending load. Safe to repeat; returns the full run.
+  Future<Map<String, dynamic>> confirmVehicleStock(String sessionId) async {
+    final id = sessionId.trim();
+    if (id.isEmpty) {
+      throw const ApiException(message: 'Missing vehicle stock session id.');
+    }
+    final response = await _send(
+      method: 'POST',
+      endpoint: ApiEndpoints.vehicleStockConfirm(id),
+      requiresAuth: true,
+      body: const {},
+    );
+    return _requireDecodedMap(
+      response.body.trim(),
+      fallbackMessage: 'Invalid confirm load response.',
+    );
   }
 
   Future<Map<String, dynamic>> addExtraVehicleStock({

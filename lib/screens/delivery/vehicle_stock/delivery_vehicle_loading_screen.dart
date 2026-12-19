@@ -9,7 +9,6 @@ import '../../../constants/api_constants.dart';
 import '../../../providers/api_provider.dart';
 import '../../../services/api_service.dart';
 import '../../../utils/product_image_url.dart';
-import '../../../utils/vehicle_load_status_store.dart';
 import '../../../widgets/app_calendar_date_picker.dart';
 import '../../../widgets/delivery/delivery_top_bar.dart';
 
@@ -48,8 +47,6 @@ class _DeliveryVehicleLoadingScreenState
   bool _isSubmitting = false;
   _StockSession? _session;
 
-  /// Local fallback: `draft` / `pending`, or null when confirmed.
-  String? _localState;
   String _selectedCategory = 'All';
   String _vehicleNumber = '';
 
@@ -58,9 +55,10 @@ class _DeliveryVehicleLoadingScreenState
     final session = _session;
     if (session == null) return 'draft';
     if (session.isClosed) return 'closed';
-    final backend = session.status.toLowerCase();
-    if (backend == 'draft' || backend == 'pending') return backend;
-    return _localState ?? 'confirmed';
+    // Server-side `load_status`; runs without it (older backend) are confirmed.
+    final status = session.loadStatus;
+    if (status == 'draft' || status == 'pending') return status;
+    return 'confirmed';
   }
 
   int get _totalUnits => _items.fold(0, (sum, item) => sum + item.quantity);
@@ -159,7 +157,6 @@ class _DeliveryVehicleLoadingScreenState
         // Vehicle history is optional; loading can continue without it.
       }
     }
-    final unconfirmed = await VehicleLoadStatusStore.unconfirmed();
     final allProducts =
         productRows
             .map(_LoadingProduct.fromJson)
@@ -198,7 +195,6 @@ class _DeliveryVehicleLoadingScreenState
           : _StockSession.fromJson(currentStock, allProducts);
       // A future-dated or fully delivered past session is stale: show Draft.
       _session = parsed != null && parsed.isStale ? null : parsed;
-      _localState = _session == null ? null : unconfirmed[_session!.id];
       _vehicleNumber = _session?.vehicleNumber.isNotEmpty == true
           ? _session!.vehicleNumber
           : vehicleNumber;
@@ -419,26 +415,18 @@ class _DeliveryVehicleLoadingScreenState
       }
       _itemControllers.clear();
       _items = [];
-      final previousSessionId = _session?.id;
       await _loadInitialData();
       if (!mounted) return;
-      final saved = _session;
-      if (saved != null && saved.id.isNotEmpty) {
-        // First load of a session stays Draft until confirmed; stock added to
-        // an already confirmed session is Pending until confirmed again.
-        final state = previousSessionId == saved.id
-            ? VehicleLoadStatusStore.pending
-            : VehicleLoadStatusStore.draft;
-        await VehicleLoadStatusStore.setState(saved.id, state);
-        if (!mounted) return;
-        setState(() => _localState = state);
-      }
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
-          const SnackBar(
+          SnackBar(
             behavior: SnackBarBehavior.floating,
-            content: Text('Load saved as draft. Confirm it to finish.'),
+            content: Text(
+              _loadStatus == 'confirmed'
+                  ? 'Planned deliveries loaded successfully.'
+                  : 'Load saved as draft. Confirm it to finish.',
+            ),
           ),
         );
       setState(() => _isSubmitting = false);
@@ -503,12 +491,14 @@ class _DeliveryVehicleLoadingScreenState
         }).toList(),
       );
       // Extra stock is not confirmed until the partner confirms it again.
-      await VehicleLoadStatusStore.setState(
-        session.id,
-        VehicleLoadStatusStore.pending,
-      );
       await _loadInitialData();
-      if (mounted) _showMessage('New load added. Confirm it to finish.');
+      if (mounted) {
+        _showMessage(
+          _loadStatus == 'confirmed'
+              ? 'New load added successfully.'
+              : 'New load added. Confirm it to finish.',
+        );
+      }
     } on ApiException catch (error) {
       if (mounted) _showMessage(error.message);
     } finally {
@@ -520,13 +510,15 @@ class _DeliveryVehicleLoadingScreenState
     final session = _session;
     if (session == null || _isSubmitting) return;
     setState(() => _isSubmitting = true);
-    await VehicleLoadStatusStore.setState(session.id, null);
-    if (!mounted) return;
-    setState(() {
-      _localState = null;
-      _isSubmitting = false;
-    });
-    _showMessage('Load confirmed.');
+    try {
+      await ApiProviderScope.of(context).confirmVehicleStock(session.id);
+      await _loadInitialData();
+      if (mounted) _showMessage('Load confirmed.');
+    } on ApiException catch (error) {
+      if (mounted) _showMessage(error.message);
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
+    }
   }
 
   Future<void> _showCloseTodayDialog() async {
@@ -2437,10 +2429,14 @@ class _StockSession {
     required this.date,
     required this.items,
     required this.orderUnits,
+    this.loadStatus = '',
   });
   final String id;
   final String vehicleNumber;
   final String status;
+
+  /// `draft | pending | confirmed` from the server; empty on older backends.
+  final String loadStatus;
   final DateTime? date;
   final List<_StockItem> items;
   final double orderUnits;
@@ -2502,6 +2498,10 @@ class _StockSession {
           'loadingDate',
         ]),
       ),
+      loadStatus: _readString(source, const [
+        'load_status',
+        'loadStatus',
+      ]).toLowerCase(),
       items: items,
       orderUnits: explicitOrderUnits > 0
           ? explicitOrderUnits
@@ -2541,6 +2541,7 @@ class _StockSession {
     id: id,
     vehicleNumber: vehicleNumber,
     status: 'closed',
+    loadStatus: loadStatus,
     date: date,
     orderUnits: orderUnits,
     items: items

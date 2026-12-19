@@ -385,6 +385,17 @@ class ApiProvider extends ChangeNotifier {
     );
   }
 
+  Future<Map<String, dynamic>> resendDeliveryOrderInvoice({
+    required String orderId,
+    String? invoiceId,
+  }) => _apiService.resendDeliveryOrderInvoice(
+    orderId: orderId,
+    invoiceId: invoiceId,
+  );
+
+  Future<Map<String, dynamic>> confirmVehicleStock(String sessionId) =>
+      _apiService.confirmVehicleStock(sessionId);
+
   Future<Map<String, dynamic>> resendOrderReceipt({
     required String orderId,
     required String paymentId,

@@ -24,10 +24,9 @@ use client-side fallbacks (listed per item) that the backend should replace.
 - Return `load_status` from `current`, `/{id}`, the list, `/today` and `/history`.
 - One migration (new column). Existing sessions become `confirmed`.
 
-**App now:** the status is kept locally (`lib/utils/vehicle_load_status_store.dart`), so it is lost on
-reinstall or on another device. When the backend field exists, the app already prefers
-`status == draft|pending` from the server. Then call the confirm endpoint in `_confirmLoad()`
-and remove the store.
+**App now:** the app reads `load_status` from the server (current, list, end-of-day) and calls
+`POST /vehicle-stock/{id}/confirm` from the Confirm Load button. The local store was removed. A run
+without `load_status` (older backend) is treated as confirmed.
 
 ## 2. Stale "Today's Loading" (needed)
 
@@ -38,8 +37,8 @@ and new delivery loads attach to the 08 Dec session.
 - Auto-close open sessions from past days whose **remaining is 0** (nothing to return).
 - Sessions from past days with remaining > 0 stay open. Return `session_date` and
   `carried_over: true|false`, and list them on the admin Vehicle Stock page so they get closed.
-- The app currently only hides past/future sessions with nothing left; it does not fix the
-  attach-to-old-session problem.
+- The app hides past/future sessions with nothing left, and labels a carried-over run "Carried over
+  from <date>" using `carried_over`. Per the backend: old runs are NOT closed automatically.
 
 ## 3. End of day guard (needed)
 
@@ -68,9 +67,9 @@ because that permission also allows cancel and reassign:
 - Return `{status: sent|queued|failed, error?}` as the existing endpoint does.
 - If no invoice exists for the order, return a distinct error so the app can show the right message.
 
-**App now:** the button and in-flight guard already exist (`delivery_detail_screen.dart`). The app shows
-the server's own error message, and a friendly message for 429 (wait 30 s). Please return the 403
-response body so the cause can be identified (inactive firm, plan without `sales.orders`, or role).
+**App now:** delivery partners call `POST /delivery/orders/{id}/whatsapp/invoice`; the admin side keeps
+the old route. The in-flight guard exists, and the server's message is shown, with a "please wait" message
+for 429 `RESEND_TOO_SOON`.
 
 ## 5. Order creation: Delivery Date + Delivery Partner (verify only)
 

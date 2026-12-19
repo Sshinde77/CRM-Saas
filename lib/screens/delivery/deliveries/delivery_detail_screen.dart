@@ -166,9 +166,9 @@ class _DeliveryDetailScreenState extends State<DeliveryDetailScreen> {
     if (delivery == null || _sendingInvoice) return;
     setState(() => _sendingInvoice = true);
     try {
-      final result = await ApiProviderScope.of(context).resendOrderInvoice(
-        orderId: delivery.orderNumber,
-      );
+      final result = await ApiProviderScope.of(
+        context,
+      ).resendDeliveryOrderInvoice(orderId: delivery.orderNumber);
       if (!mounted) return;
       final status = (result['status'] ?? '').toString().toLowerCase();
       _showSnack(
@@ -184,7 +184,7 @@ class _DeliveryDetailScreenState extends State<DeliveryDetailScreen> {
     } on ApiException catch (e) {
       if (mounted) {
         _showSnack(
-          e.statusCode == 429
+          e.code == 'RESEND_TOO_SOON' || e.statusCode == 429
               ? 'Invoice was just sent. Please wait a few seconds before sending again.'
               : e.message,
           isError: true,

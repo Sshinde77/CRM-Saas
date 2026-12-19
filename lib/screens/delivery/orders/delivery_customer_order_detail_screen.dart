@@ -254,6 +254,7 @@ class _DeliveryCustomerOrderDetailScreenState
                     orderId: widget.orderId,
                     order: order,
                     refreshSignal: _whatsAppRefreshSignal,
+                    useDeliveryEndpoint: true,
                   ),
                   const SizedBox(height: 12),
                   _OrderCard(

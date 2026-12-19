@@ -141,6 +141,8 @@ class ApiEndpoints {
       '/vehicle-stock/{session_id}/end-of-day';
   static const String vehicleStockReconcileTemplate =
       '/vehicle-stock/{session_id}/reconcile';
+  static const String vehicleStockConfirmTemplate =
+      '/vehicle-stock/{session_id}/confirm';
   static const String vehicleStockExtraLoadTemplate =
       '/vehicle-stock/{session_id}/extra-load';
   static const String vehicleStockReconciliationsTemplate =
@@ -169,6 +171,8 @@ class ApiEndpoints {
 
   static const String ordersWhatsappHistoryTemplate =
       '/orders/{order_id}/whatsapp';
+  static const String deliveryOrdersWhatsappInvoiceTemplate =
+      '/delivery/orders/{order_id}/whatsapp/invoice';
   static const String ordersWhatsappInvoiceTemplate =
       '/orders/{order_id}/whatsapp/invoice';
   static const String ordersWhatsappReceiptTemplate =
@@ -312,6 +316,9 @@ class ApiEndpoints {
   static String vehicleStockReconcile(String sessionId) =>
       vehicleStockReconcileTemplate.replaceFirst('{session_id}', sessionId);
 
+  static String vehicleStockConfirm(String sessionId) =>
+      vehicleStockConfirmTemplate.replaceFirst('{session_id}', sessionId);
+
   static String vehicleStockExtraLoad(String sessionId) =>
       vehicleStockExtraLoadTemplate.replaceFirst('{session_id}', sessionId);
 
@@ -351,6 +358,12 @@ class ApiEndpoints {
 
   static String ordersWhatsappHistory(String orderId) =>
       ordersWhatsappHistoryTemplate.replaceFirst('{order_id}', orderId);
+
+  static String deliveryOrdersWhatsappInvoice(String orderId) =>
+      deliveryOrdersWhatsappInvoiceTemplate.replaceFirst(
+        '{order_id}',
+        orderId,
+      );
 
   static String ordersWhatsappInvoice(String orderId) =>
       ordersWhatsappInvoiceTemplate.replaceFirst('{order_id}', orderId);

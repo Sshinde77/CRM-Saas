@@ -4,6 +4,9 @@ class EndOfDaySession {
   final String vehicleNumber;
   final String vehicleType;
   final String status;
+
+  /// `draft | pending | confirmed` from the server; empty on older backends.
+  final String loadStatus;
   final List<EndOfDayStockItem> items;
 
   const EndOfDaySession({
@@ -13,6 +16,7 @@ class EndOfDaySession {
     required this.vehicleType,
     required this.status,
     required this.items,
+    this.loadStatus = '',
   });
 
   factory EndOfDaySession.fromJson(Map<String, dynamic> json) {
@@ -58,6 +62,10 @@ class EndOfDaySession {
         'session_status',
         'sessionStatus',
       ]),
+      loadStatus: _readString(source, const [
+        'load_status',
+        'loadStatus',
+      ]).toLowerCase(),
       items: items.map(EndOfDayStockItem.fromJson).toList(),
     );
   }
@@ -69,6 +77,7 @@ class EndOfDaySession {
       vehicleNumber: vehicleNumber,
       vehicleType: vehicleType,
       status: status,
+      loadStatus: loadStatus,
       items: nextItems,
     );
   }

@@ -20,9 +20,13 @@ class OrderWhatsAppCard extends StatefulWidget {
     required this.orderId,
     required this.order,
     this.refreshSignal = 0,
+    this.useDeliveryEndpoint = false,
   });
 
   final String orderId;
+
+  /// Delivery partners use the restricted `/delivery/orders/...` invoice route.
+  final bool useDeliveryEndpoint;
 
   /// Raw order map — used to read invoice_id and payments[].
   final Map<String, dynamic> order;
@@ -108,10 +112,15 @@ class _OrderWhatsAppCardState extends State<OrderWhatsAppCard> {
       _lastResult = null;
     });
     try {
-      final result = await _api.resendOrderInvoice(
-        orderId: widget.orderId,
-        invoiceId: invoiceId,
-      );
+      final result = widget.useDeliveryEndpoint
+          ? await _api.resendDeliveryOrderInvoice(
+              orderId: widget.orderId,
+              invoiceId: invoiceId,
+            )
+          : await _api.resendOrderInvoice(
+              orderId: widget.orderId,
+              invoiceId: invoiceId,
+            );
       if (!mounted) return;
       final status = (result['status'] ?? '').toString().toLowerCase();
       final error = result['error']?.toString();

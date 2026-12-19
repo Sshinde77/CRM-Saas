@@ -14,7 +14,6 @@ import '../../../routes/app_router.dart';
 import '../../../services/api_service.dart';
 import '../../delivery/vehicle_stock/delivery_vehicle_loading_screen.dart';
 import '../../../utils/product_image_url.dart';
-import '../../../utils/vehicle_load_status_store.dart';
 import '../../../widgets/admin/admin_top_bar.dart';
 import '../../../widgets/admin/app_drawer.dart';
 import '../../../widgets/delivery/delivery_bottom_navigation.dart';
@@ -54,7 +53,6 @@ class _VehicleStockScreenState extends State<VehicleStockScreen> {
   bool _didStartLoad = false;
   String _selectedPartner = 'All Delivery Partners';
   String _historyStatus = 'All';
-  Map<String, String> _unconfirmedLoads = const {};
 
   bool get _isDelivery => widget.mode == VehicleStockMode.delivery;
 
@@ -103,8 +101,6 @@ class _VehicleStockScreenState extends State<VehicleStockScreen> {
       } catch (_) {
         historyRows = const [];
       }
-      final unconfirmed = await VehicleLoadStatusStore.unconfirmed();
-      if (mounted) _unconfirmedLoads = unconfirmed;
       final current = currentJson == null
           ? null
           : _VehicleStockSession.fromJson(
@@ -338,9 +334,6 @@ class _VehicleStockScreenState extends State<VehicleStockScreen> {
                                   !snapshot.hasError)
                                 _DeliveryStockOverview(
                                   session: current,
-                                  localState: current == null
-                                      ? null
-                                      : _unconfirmedLoads[current.id],
                                   onLoadStock: () => _openVehicleLoading(
                                     deliveryPartnerId: current?.partnerId,
                                     deliveryPartnerName: current?.partnerName,
@@ -587,14 +580,11 @@ class _DeliveryStockOverview extends StatelessWidget {
   /// Today's loading session, or null when there is none (Draft: 0 / 0 / 0).
   final _VehicleStockSession? session;
 
-  /// `draft` / `pending` when the load is not confirmed yet.
-  final String? localState;
   final VoidCallback onLoadStock;
 
   const _DeliveryStockOverview({
     required this.session,
     required this.onLoadStock,
-    this.localState,
   });
 
   @override
@@ -602,7 +592,9 @@ class _DeliveryStockOverview extends StatelessWidget {
     final session = this.session;
     final String status = session == null
         ? 'draft'
-        : (localState ?? (session.status.isEmpty ? 'active' : session.status));
+        : session.loadStatus == 'draft' || session.loadStatus == 'pending'
+        ? session.loadStatus
+        : (session.status.isEmpty ? 'active' : session.status);
     return _SurfaceCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -631,6 +623,8 @@ class _DeliveryStockOverview extends StatelessWidget {
                     Text(
                       session == null
                           ? 'Nothing loaded for today'
+                          : session.carriedOver && session.sessionDate != null
+                          ? 'Carried over from ${_formatDate(session.sessionDate)}'
                           : session.vehicleNumber.isEmpty
                           ? '${session.items.length} products loaded'
                           : '${session.vehicleNumber}  •  ${session.items.length} products',
@@ -2132,6 +2126,12 @@ class _VehicleStockSession {
   final String vehicleType;
   final String partnerName;
   final String status;
+
+  /// `draft | pending | confirmed` from the server; empty on older backends.
+  final String loadStatus;
+
+  /// True when this run is still active from an earlier business day.
+  final bool carriedOver;
   final DateTime? sessionDate;
   final DateTime? startedAt;
   final DateTime? updatedAt;
@@ -2150,6 +2150,8 @@ class _VehicleStockSession {
     required this.updatedAt,
     required this.items,
     this.isCurrent = false,
+    this.loadStatus = '',
+    this.carriedOver = false,
   });
 
   factory _VehicleStockSession.fromJson(
@@ -2252,6 +2254,12 @@ class _VehicleStockSession {
           .map((item) => _VehicleStockItem.fromJson(item, productImages))
           .toList(),
       isCurrent: isCurrent,
+      loadStatus: _readString(source, const [
+        'load_status',
+        'loadStatus',
+      ]).toLowerCase(),
+      carriedOver:
+          source['carried_over'] == true || source['carriedOver'] == true,
     );
   }
 
