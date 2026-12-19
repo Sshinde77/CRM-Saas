@@ -182,7 +182,14 @@ class _DeliveryDetailScreenState extends State<DeliveryDetailScreen> {
         isError: status != 'sent' && status != 'queued',
       );
     } on ApiException catch (e) {
-      if (mounted) _showSnack(e.message, isError: true);
+      if (mounted) {
+        _showSnack(
+          e.statusCode == 429
+              ? 'Invoice was just sent. Please wait a few seconds before sending again.'
+              : e.message,
+          isError: true,
+        );
+      }
     } catch (e) {
       if (mounted) _showSnack(e.toString(), isError: true);
     } finally {

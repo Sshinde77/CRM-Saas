@@ -9,6 +9,7 @@ import '../../../constants/api_constants.dart';
 import '../../../providers/api_provider.dart';
 import '../../../services/api_service.dart';
 import '../../../utils/product_image_url.dart';
+import '../../../utils/vehicle_load_status_store.dart';
 import '../../../widgets/app_calendar_date_picker.dart';
 import '../../../widgets/delivery/delivery_top_bar.dart';
 
@@ -46,8 +47,21 @@ class _DeliveryVehicleLoadingScreenState
   bool _didStartLoad = false;
   bool _isSubmitting = false;
   _StockSession? _session;
+
+  /// Local fallback: `draft` / `pending`, or null when confirmed.
+  String? _localState;
   String _selectedCategory = 'All';
   String _vehicleNumber = '';
+
+  /// Draft -> Confirmed -> Pending (extra stock added) -> Confirmed again.
+  String get _loadStatus {
+    final session = _session;
+    if (session == null) return 'draft';
+    if (session.isClosed) return 'closed';
+    final backend = session.status.toLowerCase();
+    if (backend == 'draft' || backend == 'pending') return backend;
+    return _localState ?? 'confirmed';
+  }
 
   int get _totalUnits => _items.fold(0, (sum, item) => sum + item.quantity);
   int get _orderUnits =>
@@ -145,6 +159,7 @@ class _DeliveryVehicleLoadingScreenState
         // Vehicle history is optional; loading can continue without it.
       }
     }
+    final unconfirmed = await VehicleLoadStatusStore.unconfirmed();
     final allProducts =
         productRows
             .map(_LoadingProduct.fromJson)
@@ -178,9 +193,12 @@ class _DeliveryVehicleLoadingScreenState
       _loadableDeliveries = loadableDeliveries;
       _readiedDeliveryIds.clear();
       _selectedProduct = products.isEmpty ? null : products.first;
-      _session = currentStock == null
+      final parsed = currentStock == null
           ? null
           : _StockSession.fromJson(currentStock, allProducts);
+      // A future-dated or fully delivered past session is stale: show Draft.
+      _session = parsed != null && parsed.isStale ? null : parsed;
+      _localState = _session == null ? null : unconfirmed[_session!.id];
       _vehicleNumber = _session?.vehicleNumber.isNotEmpty == true
           ? _session!.vehicleNumber
           : vehicleNumber;
@@ -401,14 +419,26 @@ class _DeliveryVehicleLoadingScreenState
       }
       _itemControllers.clear();
       _items = [];
+      final previousSessionId = _session?.id;
       await _loadInitialData();
       if (!mounted) return;
+      final saved = _session;
+      if (saved != null && saved.id.isNotEmpty) {
+        // First load of a session stays Draft until confirmed; stock added to
+        // an already confirmed session is Pending until confirmed again.
+        final state = previousSessionId == saved.id
+            ? VehicleLoadStatusStore.pending
+            : VehicleLoadStatusStore.draft;
+        await VehicleLoadStatusStore.setState(saved.id, state);
+        if (!mounted) return;
+        setState(() => _localState = state);
+      }
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
           const SnackBar(
             behavior: SnackBarBehavior.floating,
-            content: Text('Planned deliveries loaded successfully.'),
+            content: Text('Load saved as draft. Confirm it to finish.'),
           ),
         );
       setState(() => _isSubmitting = false);
@@ -472,13 +502,31 @@ class _DeliveryVehicleLoadingScreenState
           };
         }).toList(),
       );
+      // Extra stock is not confirmed until the partner confirms it again.
+      await VehicleLoadStatusStore.setState(
+        session.id,
+        VehicleLoadStatusStore.pending,
+      );
       await _loadInitialData();
-      if (mounted) _showMessage('New load added successfully.');
+      if (mounted) _showMessage('New load added. Confirm it to finish.');
     } on ApiException catch (error) {
       if (mounted) _showMessage(error.message);
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
     }
+  }
+
+  Future<void> _confirmLoad() async {
+    final session = _session;
+    if (session == null || _isSubmitting) return;
+    setState(() => _isSubmitting = true);
+    await VehicleLoadStatusStore.setState(session.id, null);
+    if (!mounted) return;
+    setState(() {
+      _localState = null;
+      _isSubmitting = false;
+    });
+    _showMessage('Load confirmed.');
   }
 
   Future<void> _showCloseTodayDialog() async {
@@ -583,6 +631,7 @@ class _DeliveryVehicleLoadingScreenState
                                     : _session?.totalOrdered.round() ?? 0,
                                 loadedUnits: _session?.totalLoaded.round() ?? 0,
                                 session: _session,
+                                statusLabel: _loadStatus,
                               ),
                               const SizedBox(height: 14),
                               if (isLoading)
@@ -601,12 +650,15 @@ class _DeliveryVehicleLoadingScreenState
                                   deliveryPartner: _user.name,
                                   vehicleNumber:
                                       _session?.vehicleNumber ?? _vehicleNumber,
-                                  status: _session?.status,
+                                  status: _session == null ? null : _loadStatus,
                                   onPickDate: _pickDate,
                                 ),
                                 const SizedBox(height: 14),
                                 if (_session != null) ...[
-                                  _LoadedSessionBanner(session: _session!),
+                                  _LoadedSessionBanner(
+                                    session: _session!,
+                                    status: _loadStatus,
+                                  ),
                                   const SizedBox(height: 14),
                                   _SessionProductsCard(session: _session!),
                                   if (_loadableDeliveries.isNotEmpty)
@@ -664,6 +716,7 @@ class _DeliveryVehicleLoadingScreenState
                   _ActiveBottomActions(
                     busy: _isSubmitting,
                     onAddLoad: _showAddLoadDialog,
+                    onConfirm: _loadStatus == 'confirmed' ? null : _confirmLoad,
                     onCloseToday: _showCloseTodayDialog,
                   ),
               ],
@@ -679,11 +732,13 @@ class _KpiPanel extends StatelessWidget {
   final int orderUnits;
   final int loadedUnits;
   final _StockSession? session;
+  final String statusLabel;
 
   const _KpiPanel({
     required this.orderUnits,
     required this.loadedUnits,
     required this.session,
+    required this.statusLabel,
   });
 
   @override
@@ -726,7 +781,7 @@ class _KpiPanel extends StatelessWidget {
               Expanded(
                 child: _Metric(
                   icon: Icons.radio_button_unchecked_rounded,
-                  value: session == null ? 'Draft' : 'Confirmed',
+                  value: _statusText(statusLabel),
                   label: 'Status',
                   accent: const Color(0xFFFFB020),
                 ),
@@ -1095,9 +1150,10 @@ class _DraftProductRow extends StatelessWidget {
 }
 
 class _LoadedSessionBanner extends StatelessWidget {
-  const _LoadedSessionBanner({required this.session});
+  const _LoadedSessionBanner({required this.session, required this.status});
 
   final _StockSession session;
+  final String status;
 
   @override
   Widget build(BuildContext context) {
@@ -1157,7 +1213,7 @@ class _LoadedSessionBanner extends StatelessWidget {
               ],
             ),
           ),
-          _CompactStatusPill(status: session.status),
+          _CompactStatusPill(status: status),
         ],
       ),
     );
@@ -1495,8 +1551,10 @@ class _ActiveBottomActions extends StatelessWidget {
     required this.busy,
     required this.onAddLoad,
     required this.onCloseToday,
+    this.onConfirm,
   });
   final bool busy;
+  final VoidCallback? onConfirm;
   final VoidCallback onAddLoad;
   final VoidCallback onCloseToday;
 
@@ -1509,36 +1567,60 @@ class _ActiveBottomActions extends StatelessWidget {
         color: Colors.white,
         border: Border(top: BorderSide(color: AppColors.deliverySurfaceBorder)),
       ),
-      child: Row(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Expanded(
-            child: OutlinedButton(
-              onPressed: busy ? null : onAddLoad,
-              style: OutlinedButton.styleFrom(
-                minimumSize: const Size(0, 48),
-                foregroundColor: AppColors.deliveryGreen,
-                side: const BorderSide(color: AppColors.deliveryGreen),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
+          if (onConfirm != null) ...[
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: busy ? null : onConfirm,
+                icon: const Icon(Icons.check_circle_outline_rounded),
+                label: const Text('Confirm Load'),
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(0, 48),
+                  backgroundColor: AppColors.deliveryGreen,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
                 ),
               ),
-              child: const Text('Add New Load'),
             ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: FilledButton(
-              onPressed: busy ? null : onCloseToday,
-              style: FilledButton.styleFrom(
-                minimumSize: const Size(0, 48),
-                backgroundColor: AppColors.deliveryRed,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
+          ],
+          // Add New Load / Close Today are only available once confirmed.
+          if (onConfirm == null)
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: busy ? null : onAddLoad,
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(0, 48),
+                      foregroundColor: AppColors.deliveryGreen,
+                      side: const BorderSide(color: AppColors.deliveryGreen),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                    child: const Text('Add New Load'),
+                  ),
                 ),
-              ),
-              child: Text(busy ? 'Please wait...' : 'Close Today'),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: FilledButton(
+                    onPressed: busy ? null : onCloseToday,
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size(0, 48),
+                      backgroundColor: AppColors.deliveryRed,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                    child: Text(busy ? 'Please wait...' : 'Close Today'),
+                  ),
+                ),
+              ],
             ),
-          ),
         ],
       ),
     ),
@@ -2306,18 +2388,33 @@ String _cleanError(Object? error) {
   return text.replaceFirst('ApiException: ', '');
 }
 
+String _statusText(String status) => switch (status.toLowerCase()) {
+  'draft' => 'Draft',
+  'pending' => 'Pending',
+  'confirmed' => 'Confirmed',
+  'closed' || 'completed' || 'reconciled' => 'Closed',
+  _ => 'Active',
+};
+
 class _CompactStatusPill extends StatelessWidget {
   const _CompactStatusPill({required this.status});
   final String status;
 
   @override
   Widget build(BuildContext context) {
+    final normalized = status.toLowerCase();
     final closed = const {
       'closed',
       'completed',
       'reconciled',
-    }.contains(status.toLowerCase());
-    final color = closed ? AppColors.deliveryRed : AppColors.deliveryGreen;
+    }.contains(normalized);
+    final color = closed
+        ? AppColors.deliveryRed
+        : switch (normalized) {
+            'draft' => const Color(0xFF64748B),
+            'pending' => const Color(0xFFD97706),
+            _ => AppColors.deliveryGreen,
+          };
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
@@ -2325,7 +2422,7 @@ class _CompactStatusPill extends StatelessWidget {
         borderRadius: BorderRadius.circular(10),
       ),
       child: Text(
-        closed ? 'Closed' : 'Active',
+        closed ? 'Closed' : _statusText(normalized),
         style: AppTextStyles.smallStrong.copyWith(color: color),
       ),
     );
@@ -2417,6 +2514,20 @@ class _StockSession {
     'completed',
     'reconciled',
   }.contains(status.toLowerCase());
+
+  /// Future-dated, or an older session with nothing left to carry forward.
+  bool get isStale {
+    final sessionDate = date;
+    if (sessionDate == null) return false;
+    final local = sessionDate.toLocal();
+    final now = DateTime.now();
+    final day = DateTime(local.year, local.month, local.day);
+    final today = DateTime(now.year, now.month, now.day);
+    if (day.isAfter(today)) return true;
+    if (day.isAtSameMomentAs(today)) return false;
+    return isClosed || totalRemaining <= 0;
+  }
+
   double get totalOrdered => orderUnits;
   double get totalLoaded =>
       items.fold(0, (sum, item) => sum + item.loaded + item.extra);

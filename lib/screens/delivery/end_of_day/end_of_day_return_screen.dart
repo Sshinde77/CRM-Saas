@@ -1,3 +1,4 @@
+import '../../../utils/vehicle_load_status_store.dart';
 import 'package:flutter/material.dart';
 
 import '../../../core/theme/app_text_styles.dart';
@@ -46,6 +47,18 @@ class _EndOfDayReturnScreenState extends State<EndOfDayReturnScreen> {
     }
   }
 
+  /// `draft` / `pending` while the load is not confirmed, else null.
+  String? _unconfirmedState;
+
+  String? _backendOrLocalState(
+    EndOfDaySession session,
+    Map<String, String> local,
+  ) {
+    final backend = session.status.trim().toLowerCase();
+    if (backend == 'draft' || backend == 'pending') return backend;
+    return local[session.id];
+  }
+
   Future<EndOfDaySession?> _load() async {
     final provider = ApiProviderScope.of(context);
     final authMe = await provider.fetchAuthMe();
@@ -60,6 +73,8 @@ class _EndOfDayReturnScreenState extends State<EndOfDayReturnScreen> {
     );
     if (rawSession == null) return null;
     final session = EndOfDaySession.fromJson(rawSession);
+    final unconfirmed = await VehicleLoadStatusStore.unconfirmed();
+    _unconfirmedState = _backendOrLocalState(session, unconfirmed);
     if (mounted) {
       setState(() => _session = session);
     }
@@ -227,6 +242,17 @@ class _EndOfDayReturnScreenState extends State<EndOfDayReturnScreen> {
                                     const SizedBox(height: 12),
                                     const EndOfDayEmptyState(),
                                   ],
+                                )
+                              : session != null &&
+                                    session.items.isNotEmpty &&
+                                    _unconfirmedState != null
+                              ? EndOfDayEmptyState(
+                                  title: _unconfirmedState == 'draft'
+                                      ? 'Load is still in Draft'
+                                      : 'Load is Pending confirmation',
+                                  message:
+                                      'Confirm your vehicle load before closing the day.',
+                                  buttonLabel: 'Confirm Load',
                                 )
                               : session == null || session.items.isEmpty
                               ? const EndOfDayEmptyState()

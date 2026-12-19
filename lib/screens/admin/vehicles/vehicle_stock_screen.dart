@@ -14,6 +14,7 @@ import '../../../routes/app_router.dart';
 import '../../../services/api_service.dart';
 import '../../delivery/vehicle_stock/delivery_vehicle_loading_screen.dart';
 import '../../../utils/product_image_url.dart';
+import '../../../utils/vehicle_load_status_store.dart';
 import '../../../widgets/admin/admin_top_bar.dart';
 import '../../../widgets/admin/app_drawer.dart';
 import '../../../widgets/delivery/delivery_bottom_navigation.dart';
@@ -53,6 +54,7 @@ class _VehicleStockScreenState extends State<VehicleStockScreen> {
   bool _didStartLoad = false;
   String _selectedPartner = 'All Delivery Partners';
   String _historyStatus = 'All';
+  Map<String, String> _unconfirmedLoads = const {};
 
   bool get _isDelivery => widget.mode == VehicleStockMode.delivery;
 
@@ -101,6 +103,8 @@ class _VehicleStockScreenState extends State<VehicleStockScreen> {
       } catch (_) {
         historyRows = const [];
       }
+      final unconfirmed = await VehicleLoadStatusStore.unconfirmed();
+      if (mounted) _unconfirmedLoads = unconfirmed;
       final current = currentJson == null
           ? null
           : _VehicleStockSession.fromJson(
@@ -225,7 +229,8 @@ class _VehicleStockScreenState extends State<VehicleStockScreen> {
     List<_VehicleStockSession> sessions,
   ) {
     for (final session in sessions) {
-      if (session.isCurrent || _isActiveStockStatus(session.status)) {
+      if ((session.isCurrent || _isActiveStockStatus(session.status)) &&
+          _isTodaysLoading(session)) {
         return session;
       }
     }
@@ -328,12 +333,17 @@ class _VehicleStockScreenState extends State<VehicleStockScreen> {
                                     }
                                   },
                                 ),
-                              if (_isDelivery && current != null)
+                              if (_isDelivery &&
+                                  !isLoading &&
+                                  !snapshot.hasError)
                                 _DeliveryStockOverview(
                                   session: current,
+                                  localState: current == null
+                                      ? null
+                                      : _unconfirmedLoads[current.id],
                                   onLoadStock: () => _openVehicleLoading(
-                                    deliveryPartnerId: current.partnerId,
-                                    deliveryPartnerName: current.partnerName,
+                                    deliveryPartnerId: current?.partnerId,
+                                    deliveryPartnerName: current?.partnerName,
                                   ),
                                 ),
                               if (_isDelivery) ...[
@@ -574,16 +584,25 @@ class _DeliveryHistoryToolbar extends StatelessWidget {
 }
 
 class _DeliveryStockOverview extends StatelessWidget {
-  final _VehicleStockSession session;
+  /// Today's loading session, or null when there is none (Draft: 0 / 0 / 0).
+  final _VehicleStockSession? session;
+
+  /// `draft` / `pending` when the load is not confirmed yet.
+  final String? localState;
   final VoidCallback onLoadStock;
 
   const _DeliveryStockOverview({
     required this.session,
     required this.onLoadStock,
+    this.localState,
   });
 
   @override
   Widget build(BuildContext context) {
+    final session = this.session;
+    final String status = session == null
+        ? 'draft'
+        : (localState ?? (session.status.isEmpty ? 'active' : session.status));
     return _SurfaceCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -610,7 +629,9 @@ class _DeliveryStockOverview extends StatelessWidget {
                     ),
                     const SizedBox(height: 3),
                     Text(
-                      session.vehicleNumber.isEmpty
+                      session == null
+                          ? 'Nothing loaded for today'
+                          : session.vehicleNumber.isEmpty
                           ? '${session.items.length} products loaded'
                           : '${session.vehicleNumber}  •  ${session.items.length} products',
                       maxLines: 1,
@@ -640,7 +661,7 @@ class _DeliveryStockOverview extends StatelessWidget {
           const SizedBox(height: 10),
           Row(
             children: [
-              _StatusPill(session.status.isEmpty ? 'active' : session.status),
+              _StatusPill(status),
               const Spacer(),
               Text(
                 'Current stock',
@@ -656,7 +677,7 @@ class _DeliveryStockOverview extends StatelessWidget {
               Expanded(
                 child: _OverviewMetric(
                   label: 'Loaded',
-                  value: _qty(session.totalLoaded),
+                  value: _qty(session?.totalLoaded ?? 0),
                   color: AppColors.deliveryBlue,
                   background: AppColors.deliveryBlueSoft,
                 ),
@@ -665,7 +686,7 @@ class _DeliveryStockOverview extends StatelessWidget {
               Expanded(
                 child: _OverviewMetric(
                   label: 'Delivered',
-                  value: _qty(session.totalDelivered),
+                  value: _qty(session?.totalDelivered ?? 0),
                   color: AppColors.deliveryOrange,
                   background: AppColors.deliveryOrangeSoft,
                 ),
@@ -674,7 +695,7 @@ class _DeliveryStockOverview extends StatelessWidget {
               Expanded(
                 child: _OverviewMetric(
                   label: 'Remaining',
-                  value: _qty(session.totalRemaining),
+                  value: _qty(session?.totalRemaining ?? 0),
                   color: AppColors.deliveryGreen,
                   background: AppColors.deliveryGreenSoft,
                 ),
@@ -1898,7 +1919,12 @@ class _StatusPill extends StatelessWidget {
         normalized == 'active' ||
         normalized == 'loaded' ||
         normalized == 'in_progress';
-    final color = active ? const Color(0xFF0D8C28) : AppColors.textMuted;
+    final Color color = switch (normalized) {
+      'draft' => const Color(0xFF64748B),
+      'pending' => const Color(0xFFD97706),
+      'confirmed' => const Color(0xFF0D8C28),
+      _ => active ? const Color(0xFF0D8C28) : AppColors.textMuted,
+    };
     final label = status.trim().isEmpty ? 'Active' : _titleCase(status);
 
     return Container(
@@ -2482,7 +2508,26 @@ bool _isActiveStockStatus(String value) {
     'open',
     'in_progress',
     'loaded',
+    'confirmed',
+    'pending',
   }.contains(_normalizedStatus(value));
+}
+
+/// A loading session only counts as "today's" when it belongs to today, or it
+/// is an older, still-open session that has stock left to carry forward.
+/// Future-dated sessions and fully delivered/closed past sessions are stale
+/// and must show as Draft (0 / 0 / 0) instead of old numbers.
+bool _isTodaysLoading(_VehicleStockSession session) {
+  if (_stockStatusGroup(session.status) == 'Closed') return false;
+  final date = session.sessionDate ?? session.startedAt;
+  if (date == null) return true;
+  final local = date.toLocal();
+  final now = DateTime.now();
+  final day = DateTime(local.year, local.month, local.day);
+  final today = DateTime(now.year, now.month, now.day);
+  if (day.isAfter(today)) return false;
+  if (day.isAtSameMomentAs(today)) return true;
+  return session.totalRemaining > 0;
 }
 
 String _stockStatusGroup(String value) {

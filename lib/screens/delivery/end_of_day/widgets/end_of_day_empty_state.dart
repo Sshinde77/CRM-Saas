@@ -7,7 +7,17 @@ import '../../../../routes/app_router.dart';
 import 'end_of_day_shared.dart';
 
 class EndOfDayEmptyState extends StatelessWidget {
-  const EndOfDayEmptyState({super.key});
+  const EndOfDayEmptyState({
+    super.key,
+    this.title = 'No active loading session',
+    this.message =
+        'You need to record an opening load before you can do end of day return.',
+    this.buttonLabel = 'Go to Vehicle Loading',
+  });
+
+  final String title;
+  final String message;
+  final String buttonLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -31,8 +41,8 @@ class EndOfDayEmptyState extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 28),
-            const Text(
-              'No active loading session',
+            Text(
+              title,
               textAlign: TextAlign.center,
               style: AppTextStyles.cardTitle,
             ),
@@ -40,7 +50,7 @@ class EndOfDayEmptyState extends StatelessWidget {
             SizedBox(
               width: 260,
               child: Text(
-                'You need to record an opening load before you can do end of day return.',
+                message,
                 textAlign: TextAlign.center,
                 style: AppTextStyles.secondary,
               ),
@@ -56,7 +66,7 @@ class EndOfDayEmptyState extends StatelessWidget {
                   ).pushNamed(AppRoutes.deliveryVehicleLoading);
                 },
                 icon: const Icon(Icons.local_shipping_outlined, size: 18),
-                label: const Text('Go to Vehicle Loading'),
+                label: Text(buttonLabel),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppColors.primary,
                   foregroundColor: Colors.white,
