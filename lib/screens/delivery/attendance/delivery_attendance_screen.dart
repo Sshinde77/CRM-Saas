@@ -62,7 +62,7 @@ class _DeliveryAttendanceScreenState extends State<DeliveryAttendanceScreen> {
       final blocked = await _isVehicleStockOpen();
       if (!mounted) return;
       if (blocked) {
-        _showVehicleStockBlockedDialog();
+        _openEndOfDayForCheckOut();
         return;
       }
     }
@@ -101,22 +101,20 @@ class _DeliveryAttendanceScreenState extends State<DeliveryAttendanceScreen> {
     }
   }
 
-  void _showVehicleStockBlockedDialog() {
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Vehicle Stock Not Closed'),
-        content: const Text(
-          'Please complete today\'s vehicle stock closing before checking out.',
+  /// Check-out needs the vehicle stock closed: take the partner straight to
+  /// End of Day instead of only showing a message.
+  void _openEndOfDayForCheckOut() {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        const SnackBar(
+          behavior: SnackBarBehavior.floating,
+          content: Text("Close today's vehicle stock to check out."),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('OK'),
-          ),
-        ],
-      ),
-    );
+      );
+    Navigator.of(context).pushNamed(AppRoutes.deliveryEndOfDay).then((_) {
+      if (mounted) _refresh();
+    });
   }
 
   @override
