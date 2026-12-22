@@ -30,7 +30,7 @@ class _BusinessSettingsScreenState extends State<BusinessSettingsScreen> {
   final TextEditingController _invoiceNotesController = TextEditingController();
 
   bool _isEditing = false;
-  ApiService get _apiService => ApiProviderScope.of(context).service;
+  ApiService get _apiService => ApiProviderScope.read(context).service;
   String _selectedFinancialYear = '2025-2026';
   String? _selectedCurrency;
   String? _selectedTimeZone;

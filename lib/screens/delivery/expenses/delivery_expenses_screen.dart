@@ -1,8 +1,10 @@
 import '../../../models/list_pagination.dart';
 import '../../../widgets/list_pagination_bar.dart';
+
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+
 import '../../../widgets/app_skeleton.dart';
 
 import 'package:crm_saas/core/theme/app_text_styles.dart';
@@ -123,6 +125,7 @@ class _DeliveryExpensesScreenState extends State<DeliveryExpensesScreen> {
     _ExpensePageData data, {
     DeliveryExpense? expense,
   }) async {
+    if (_busy) return;
     if (data.categories.isEmpty) {
       _showSnack('Expense categories are not available yet.');
       return;
@@ -141,6 +144,7 @@ class _DeliveryExpensesScreenState extends State<DeliveryExpensesScreen> {
     if (result == null || !mounted) return;
 
     setState(() => _busy = true);
+    bool persisted = false, attached = false;
     try {
       final provider = ApiProviderScope.of(context);
       final saved = expense == null
@@ -150,7 +154,10 @@ class _DeliveryExpensesScreenState extends State<DeliveryExpensesScreen> {
               request: result.request,
             );
 
-      if (result.receiptBytes != null && saved.id.isNotEmpty) {
+      persisted = true;
+      if (result.receiptBytes != null && saved.id.isEmpty)
+        throw const FormatException();
+      if (result.receiptBytes != null) {
         await provider.uploadExpenseReceipt(
           expenseId: saved.id,
           fileBytes: result.receiptBytes!,
@@ -158,13 +165,24 @@ class _DeliveryExpensesScreenState extends State<DeliveryExpensesScreen> {
         );
       }
 
+      attached = true;
       if (!mounted) return;
       _showSnack(expense == null ? 'Expense submitted.' : 'Expense updated.');
       await _refresh();
-    } on ApiException catch (error) {
-      _showSnack(error.message);
-    } catch (error) {
-      _showSnack('Expense save failed: $error');
+    } catch (_) {
+      if (!mounted) return;
+      _showSnack(
+        !persisted
+            ? 'Expense not confirmed. Check the list before retrying.'
+            : attached
+            ? 'Expense saved. Refresh the list.'
+            : 'Expense saved without receipt confirmation. Edit the existing expense to retry.',
+      );
+      if (persisted && !attached) {
+        try {
+          await _refresh();
+        } catch (_) {}
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -249,9 +267,8 @@ class _DeliveryExpensesScreenState extends State<DeliveryExpensesScreen> {
     }
 
     final useSalesManagerShell = isSalesManagerSession(context);
-    final textScaler = MediaQuery.textScalerOf(
-      context,
-    ).clamp(minScaleFactor: 0.9, maxScaleFactor: 1.2);
+    final textScaler = MediaQuery.textScalerOf(context)
+        .clamp(minScaleFactor: 0.9, maxScaleFactor: 1.2);
 
     return MediaQuery(
       data: MediaQuery.of(context).copyWith(textScaler: textScaler),
@@ -1264,9 +1281,8 @@ class _ExpenseFormSheetState extends State<_ExpenseFormSheet> {
   Widget build(BuildContext context) {
     final editing = widget.initialExpense != null;
     final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
-    final textScaler = MediaQuery.textScalerOf(
-      context,
-    ).clamp(minScaleFactor: 0.9, maxScaleFactor: 1.2);
+    final textScaler = MediaQuery.textScalerOf(context)
+        .clamp(minScaleFactor: 0.9, maxScaleFactor: 1.2);
 
     return MediaQuery(
       data: MediaQuery.of(context).copyWith(textScaler: textScaler),

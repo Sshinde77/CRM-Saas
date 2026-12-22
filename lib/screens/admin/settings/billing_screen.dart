@@ -25,7 +25,7 @@ class _BillingScreenState extends State<BillingScreen> {
   static const Color _accent = Color(0xFF0D1F42);
   static const Color _borderColor = Color(0xFFD8DFD8);
   static const Color _fieldBg = Colors.white;
-  ApiService get _apiService => ApiProviderScope.of(context).service;
+  ApiService get _apiService => ApiProviderScope.read(context).service;
 
   final ImagePicker _imagePicker = ImagePicker();
   final TextEditingController _upiController = TextEditingController();

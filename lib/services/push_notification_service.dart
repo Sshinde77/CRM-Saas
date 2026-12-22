@@ -28,7 +28,7 @@ class PushNotificationService {
 
   // Firebase Messaging is mobile-only in this app. Keep it lazy so merely
   // accessing PushNotificationService on web does not require Firebase.app().
-  late final FirebaseMessaging _messaging;
+  FirebaseMessaging get _messaging => FirebaseMessaging.instance;
   final FlutterLocalNotificationsPlugin _localNotifications =
       FlutterLocalNotificationsPlugin();
 
@@ -39,7 +39,11 @@ class PushNotificationService {
   bool _initialized = false;
   bool _registrationInProgress = false;
 
-  Future<void> initialize() async {
+  Future<void>? _initializing;
+  Future<void> initialize() => _initializing ??= _initialize().whenComplete(() {
+    _initializing = null;
+  });
+  Future<void> _initialize() async {
     if (kIsWeb ||
         (defaultTargetPlatform != TargetPlatform.android &&
             defaultTargetPlatform != TargetPlatform.iOS)) {
@@ -47,16 +51,20 @@ class PushNotificationService {
     }
     if (_initialized) return;
 
-    _messaging = FirebaseMessaging.instance;
+    if (Firebase.apps.isEmpty) await Firebase.initializeApp();
+    await (await SharedPreferences.getInstance()).remove(_tokenKey);
 
     await _localNotifications.initialize(
       const InitializationSettings(
         android: AndroidInitializationSettings('@mipmap/ic_launcher'),
-        iOS: DarwinInitializationSettings(),
+        iOS: DarwinInitializationSettings(
+          requestAlertPermission: false,
+          requestBadgePermission: false,
+          requestSoundPermission: false,
+        ),
       ),
       onDidReceiveNotificationResponse: (response) {
-        if (kDebugMode)
-          debugPrint('[FCM] notification tapped: ${response.payload}');
+        if (kDebugMode) debugPrint('[FCM] notification tapped');
       },
     );
 
@@ -79,16 +87,23 @@ class PushNotificationService {
     final initialMessage = await _messaging.getInitialMessage();
     if (initialMessage != null) _handleOpenedMessage(initialMessage);
 
+    _initialized = true;
     _tokenSubscription = _messaging.onTokenRefresh.listen((token) async {
       if ((ApiService.accessToken ?? '').trim().isNotEmpty) {
         await _registerToken(token);
       }
     });
-
-    _initialized = true;
   }
 
   Future<void> registerForSignedInUser() async {
+    try {
+      await _registerForSignedInUser();
+    } catch (_) {
+      if (kDebugMode) debugPrint('[FCM] Registration unavailable');
+    }
+  }
+
+  Future<void> _registerForSignedInUser() async {
     if (kIsWeb ||
         (defaultTargetPlatform != TargetPlatform.android &&
             defaultTargetPlatform != TargetPlatform.iOS)) {
@@ -96,16 +111,10 @@ class PushNotificationService {
     }
     if (kDebugMode) debugPrint('[FCM] signed-in registration started');
     await initialize();
-    final authorizationStatus = await requestPermissionBeforeLogin();
-    if (authorizationStatus == AuthorizationStatus.denied) {
-      // Login must still succeed. Android can often issue an FCM token even
-      // when alerts are denied, so continue and attempt device registration.
-      if (kDebugMode) {
-        debugPrint(
-          '[FCM] notification permission denied; continuing token registration',
-        );
-      }
-    }
+    final authorizationStatus = await requestNotificationPermission();
+    if (authorizationStatus != AuthorizationStatus.authorized &&
+        authorizationStatus != AuthorizationStatus.provisional)
+      return;
 
     // iOS may need a short delay before APNs returns its token.
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
@@ -142,10 +151,10 @@ class PushNotificationService {
         settings.authorizationStatus == AuthorizationStatus.provisional;
   }
 
-  /// Requests notification permission before authentication starts.
+  /// Requests notification permission after authentication.
   /// Denying permission does not block CRM login; it only prevents push alerts
   /// from being displayed by the operating system.
-  Future<AuthorizationStatus> requestPermissionBeforeLogin() async {
+  Future<AuthorizationStatus> requestNotificationPermission() async {
     if (kIsWeb ||
         (defaultTargetPlatform != TargetPlatform.android &&
             defaultTargetPlatform != TargetPlatform.iOS)) {
@@ -164,12 +173,14 @@ class PushNotificationService {
 
   Future<void> _registerToken(String token) async {
     if (_registrationInProgress || token.trim().isEmpty) return;
+    if (!await hasPermission() || (ApiService.accessToken ?? '').isEmpty)
+      return;
+    if (_registrationInProgress) return;
     _registrationInProgress = true;
     try {
       final platform = defaultTargetPlatform == TargetPlatform.iOS
           ? 'ios'
           : 'android';
-      debugPrint('[FCM] token: $token');
       debugPrint(
         '[FCM] POST /notifications/devices/register platform=$platform',
       );
@@ -177,15 +188,12 @@ class PushNotificationService {
         token: token,
         platform: platform,
       );
-      debugPrint('[FCM] device registration response: $response');
       final deviceId = response['id']?.toString().trim();
       if (deviceId == null || deviceId.isEmpty) return;
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_deviceIdKey, deviceId);
-      await prefs.setString(_tokenKey, token);
     } catch (error) {
       // Push registration must never prevent login or app startup.
-      debugPrint('[FCM] registration failed: $error');
     } finally {
       _registrationInProgress = false;
     }
@@ -198,12 +206,9 @@ class PushNotificationService {
         deviceId.isNotEmpty &&
         (ApiService.accessToken ?? '').trim().isNotEmpty) {
       try {
-        debugPrint('[FCM] DELETE /notifications/devices/$deviceId');
         await ApiService().unregisterPushDevice(deviceId);
         debugPrint('[FCM] device unregister response: success');
-      } catch (error) {
-        debugPrint('[FCM] unregister failed: $error');
-      }
+      } catch (error) {}
     }
     await prefs.remove(_deviceIdKey);
     await prefs.remove(_tokenKey);
@@ -226,7 +231,6 @@ class PushNotificationService {
         ),
         iOS: DarwinNotificationDetails(),
       ),
-      payload: message.data.toString(),
     );
   }
 
@@ -234,6 +238,5 @@ class PushNotificationService {
     // data.type carries the event name (e.g. "order_created"), data.category
     // the in-app type, and data.action_url the screen to open -- see the
     // notification contract (2026-11-02). Routing per role is not wired yet.
-    debugPrint('[FCM] opened notification: ${message.data}');
   }
 }

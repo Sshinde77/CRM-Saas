@@ -27,7 +27,7 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
   final ImagePicker _imagePicker = ImagePicker();
 
   bool _isEditing = false;
-  ApiService get _apiService => ApiProviderScope.of(context).service;
+  ApiService get _apiService => ApiProviderScope.read(context).service;
   final Map<_DocumentType, Uint8List?> _bytes = {
     for (final type in _DocumentType.values) type: null,
   };

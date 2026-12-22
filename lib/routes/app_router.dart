@@ -1,5 +1,7 @@
 ﻿import 'package:flutter/material.dart';
 
+import '../providers/api_provider.dart';
+import '../core/roles/mobile_access.dart';
 import '../screens/admin/reports/reports_screen.dart';
 import '../screens/admin/notifications/notifications_screen.dart';
 import '../screens/admin/audit_logs/audit_logs_screen.dart';
@@ -52,7 +54,9 @@ class AppRouter {
       AppRoutes.reports: (_) => const ReportsScreen(),
       AppRoutes.notifications: (_) => const NotificationsScreen(),
       AppRoutes.auditLogs: (_) => const AuditLogsScreen(),
-      AppRoutes.adminVehicleStock: (_) => const VehicleStockScreen(),
+      AppRoutes.adminVehicleStock: (context) =>
+          verifiedOwner(ApiProviderScope.of(context).authMe)
+            ? const VehicleStockScreen() : const RoleHomeScreen(),
       AppRoutes.deliveryDashboard: (_) => const DeliveryDashboardScreen(),
       AppRoutes.deliveryDeliveries: (_) => const AssignedDeliveriesScreen(),
       AppRoutes.deliveryCustomers: (_) => const DeliveryCustomersScreen(),

@@ -31,7 +31,7 @@ class _OnlinePresenceScreenState extends State<OnlinePresenceScreen> {
   final TextEditingController _whatsappController = TextEditingController();
 
   bool _isEditing = false;
-  ApiService get _apiService => ApiProviderScope.of(context).service;
+  ApiService get _apiService => ApiProviderScope.read(context).service;
   @override
   void dispose() {
     _facebookController.dispose();

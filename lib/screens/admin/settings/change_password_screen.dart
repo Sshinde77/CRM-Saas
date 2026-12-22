@@ -21,7 +21,7 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
   static const Color _fieldBg = Colors.white;
   static const Color _accent = Color(0xFF0D1F42);
 
-  ApiService get _apiService => ApiProviderScope.of(context).service;
+  ApiService get _apiService => ApiProviderScope.read(context).service;
   final TextEditingController _currentPasswordController =
       TextEditingController();
   final TextEditingController _newPasswordController = TextEditingController();

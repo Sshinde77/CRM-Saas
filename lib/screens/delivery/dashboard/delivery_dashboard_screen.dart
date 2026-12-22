@@ -17,8 +17,13 @@ import '../../../widgets/app_skeleton.dart';
 import 'delivery_company_orders_screen.dart';
 
 class DeliveryDashboardScreen extends StatefulWidget {
+  final bool active;
   final bool insideShell;
-  const DeliveryDashboardScreen({super.key, this.insideShell = false});
+  const DeliveryDashboardScreen({
+    super.key,
+    this.active = true,
+    this.insideShell = false,
+  });
 
   @override
   State<DeliveryDashboardScreen> createState() =>
@@ -26,6 +31,21 @@ class DeliveryDashboardScreen extends StatefulWidget {
 }
 
 class _DeliveryDashboardScreenState extends State<DeliveryDashboardScreen> {
+  @override
+  void didUpdateWidget(covariant DeliveryDashboardScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active && !oldWidget.active) {
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!mounted || !widget.active) return;
+        try {
+          if (!_isCheckingIn) await _refresh();
+        } catch (_) {
+          /* The screen presents the request error. */
+        }
+      });
+    }
+  }
+
   static const Duration _dashboardCacheTtl = Duration(minutes: 5);
   static Future<_DashboardData>? _cachedDashboardFuture;
   static DateTime? _cachedDashboardAt;
@@ -71,9 +91,13 @@ class _DeliveryDashboardScreenState extends State<DeliveryDashboardScreen> {
 
   Future<_DashboardData> _loadDashboard() async {
     final provider = ApiProviderScope.of(context);
+    bool verified = true;
     final results = await Future.wait([
       provider.fetchDeliveryDashboard(period: _selectedPeriod),
-      provider.fetchMyAttendance().catchError((_) => <Map<String, dynamic>>[]),
+      provider.fetchMyAttendance().catchError((_) {
+        verified = false;
+        return <Map<String, dynamic>>[];
+      }),
     ]);
 
     final json = results[0] as Map<String, dynamic>;
@@ -97,7 +121,11 @@ class _DeliveryDashboardScreenState extends State<DeliveryDashboardScreen> {
 
     _AttendanceRecord? todayAttendance;
     if (todayRecord != null) {
-      final checkInRaw = todayRecord['office_check_in']?.toString();
+      final checkInRaw =
+          (todayRecord['office_check_in'] ?? todayRecord['check_in'])
+              ?.toString();
+      if (checkInRaw != null && DateTime.tryParse(checkInRaw) == null)
+        verified = false;
       todayAttendance = _AttendanceRecord(
         date: DateTime.tryParse(todayRecord['date']?.toString() ?? ''),
         checkIn: checkInRaw != null ? DateTime.tryParse(checkInRaw) : null,
@@ -105,6 +133,7 @@ class _DeliveryDashboardScreenState extends State<DeliveryDashboardScreen> {
     }
 
     return _DashboardData(
+      attendanceVerified: verified,
       userName: currentUser?.name ?? 'Partner',
       profilePhoto: currentUser?.profilePhoto,
       summary: summary,
@@ -185,6 +214,20 @@ class _DeliveryDashboardScreenState extends State<DeliveryDashboardScreen> {
         future: _dashboardFuture,
         builder: (context, snapshot) {
           final data = snapshot.data;
+          if (data != null && !data.attendanceVerified) {
+            return FloatingActionButton.extended(
+              heroTag: null,
+              onPressed: () async {
+                try {
+                  await _refresh();
+                } catch (_) {
+                  /* Dashboard displays failure */
+                }
+              },
+              label: const Text('Retry attendance'),
+              icon: const Icon(Icons.refresh),
+            );
+          }
           if (data == null || data.isCheckedIn) {
             return const SizedBox.shrink();
           }
@@ -221,9 +264,9 @@ class _DeliveryDashboardScreenState extends State<DeliveryDashboardScreen> {
                       leadingIcon: Icons.menu_rounded,
                       onLeadingTap: () =>
                           _scaffoldKey.currentState?.openDrawer(),
-                      onNotificationTap: () => Navigator.of(
-                        context,
-                      ).pushNamed(AppRoutes.notifications),
+                      onNotificationTap: () =>
+                          Navigator.of(context)
+                              .pushNamed(AppRoutes.notifications),
                     ),
                   ),
                   SliverToBoxAdapter(
@@ -673,10 +716,14 @@ class _HeroSummaryCard extends StatelessWidget {
                                   Expanded(
                                     child: _HeroMetric(
                                       icon: Icons.verified_rounded,
-                                      title: data.isCheckedIn
+                                      title: !data.attendanceVerified
+                                          ? 'Attendance unavailable'
+                                          : data.isCheckedIn
                                           ? 'Checked In Today'
                                           : 'Not checked in',
-                                      value: data.checkInText,
+                                      value: data.attendanceVerified
+                                          ? data.checkInText
+                                          : '—',
                                       color: AppColors.deliveryGreen,
                                     ),
                                   ),
@@ -1909,7 +1956,9 @@ class _DashboardData {
   final _VehicleStockSession? vehicleStock;
   final _AttendanceRecord? todayAttendance;
 
+  final bool attendanceVerified;
   const _DashboardData({
+    this.attendanceVerified = false,
     required this.userName,
     required this.profilePhoto,
     required this.summary,

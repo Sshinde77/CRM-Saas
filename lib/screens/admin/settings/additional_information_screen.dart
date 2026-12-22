@@ -32,7 +32,7 @@ class _AdditionalInformationScreenState
   final TextEditingController _notesController = TextEditingController();
 
   bool _isEditing = false;
-  ApiService get _apiService => ApiProviderScope.of(context).service;
+  ApiService get _apiService => ApiProviderScope.read(context).service;
   @override
   void dispose() {
     _employeesController.dispose();

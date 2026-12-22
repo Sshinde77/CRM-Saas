@@ -1,3 +1,6 @@
+import 'dart:typed_data';
+import 'package:image_picker/image_picker.dart';
+import 'package:crm_saas/models/customer_model.dart';
 import 'package:crm_saas/models/list_pagination.dart';
 import 'dart:convert';
 
@@ -61,6 +64,19 @@ class _DeliveryWorkflowProvider extends ApiProvider {
           },
         ],
       });
+
+  @override
+  Future<DeliveryCapacity> fetchDeliveryCapacity(String deliveryId) async =>
+      DeliveryCapacity.fromJson({'delivery_id': deliveryId, 'items': []});
+
+  @override
+  Future<UploadedFileReference> uploadGenericFile({
+    required Uint8List fileBytes,
+    required String fileName,
+  }) async {
+    expect(fileBytes, isNotEmpty);
+    return const UploadedFileReference(fileId: 'proof-id');
+  }
 
   @override
   Future<Map<String, dynamic>> pickDelivery({
@@ -201,23 +217,44 @@ void main() {
         notifier: provider,
         child: MaterialApp(
           theme: AppTheme.lightTheme,
-          home: const DeliveryDetailScreen(deliveryId: 'delivery-1'),
+          home: DeliveryDetailScreen(
+            deliveryId: 'delivery-1',
+            pickProof: () async => XFile.fromData(
+              base64Decode(
+                'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+              ),
+              name: 'demo.png',
+              mimeType: 'image/png',
+            ),
+          ),
         ),
       ),
     );
     await tester.pumpAndSettle();
-    await tester.drag(find.byType(ListView), const Offset(0, -400));
+    final proof = find.byKey(const ValueKey('Delivery Confirmation'));
+    await tester.scrollUntilVisible(
+      proof,
+      250,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(proof);
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Confirm Delivery'));
-    await tester.tap(find.text('Confirm Delivery'));
+    await tester.tap(proof);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Complete Order'));
+    await tester.tap(find.text('Complete Order'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Confirm'));
     await tester.pumpAndSettle();
-    expect(provider.confirmedPayload, {
-      'items': [
-        {'delivery_item_id': 'line-1', 'delivered_quantity': 2},
-      ],
-    });
+    expect(provider.confirmedPayload?['pod_photo_file_ids'], ['proof-id']);
+    expect(provider.confirmedPayload?['payment_amount'], 0);
+    expect(
+      provider.confirmedPayload!.containsKey('payment_proof_url'),
+      isFalse,
+    );
+    expect(provider.confirmedPayload?['items'], [
+      {'delivery_item_id': 'line-1', 'delivered_quantity': 2},
+    ]);
     expect(tester.takeException(), isNull);
   });
 }

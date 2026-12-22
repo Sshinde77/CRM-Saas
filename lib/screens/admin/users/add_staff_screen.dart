@@ -29,7 +29,7 @@ class AddStaffScreen extends StatefulWidget {
 
 class _AddStaffScreenState extends State<AddStaffScreen> {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
-  ApiService get _apiService => ApiProviderScope.of(context).service;
+  ApiService get _apiService => ApiProviderScope.read(context).service;
   final ImagePicker _imagePicker = ImagePicker();
   Future<List<RoleModel>>? _rolesFuture;
   Future<List<AppUser>>? _usersFuture;

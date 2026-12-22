@@ -40,7 +40,7 @@ class _BrandingIdentityScreenState extends State<BrandingIdentityScreen> {
   };
 
   bool _isEditing = false;
-  ApiService get _apiService => ApiProviderScope.of(context).service;
+  ApiService get _apiService => ApiProviderScope.read(context).service;
   static const List<_BrandAsset> _assets = [
     _BrandAsset(
       type: _BrandAssetType.logo,

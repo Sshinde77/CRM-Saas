@@ -47,7 +47,7 @@ class DeliveryPartnerSidebar extends StatelessWidget {
               ),
             ),
             const Divider(height: 1, color: AppColors.border),
-            const SidebarLogoutButton(),
+            const SidebarLogoutButton(key: Key('delivery_logout')),
           ],
         ),
       ),

@@ -25,6 +25,7 @@ class DeliveryDetail {
   final DateTime? dispatchedAt;
   final DateTime? confirmedAt;
   final double previousPendingBalance;
+  final bool hasAmountDue;
   final double amountDue;
   final String failureReason;
   final List<DeliveryDetailItem> items;
@@ -60,6 +61,7 @@ class DeliveryDetail {
     required this.dispatchedAt,
     required this.confirmedAt,
     required this.previousPendingBalance,
+    this.hasAmountDue = true,
     required this.amountDue,
     required this.failureReason,
     required this.items,
@@ -331,6 +333,12 @@ class DeliveryDetail {
       previousPendingBalance: _number(
         data['previous_pending_balance'] ?? data['previousPendingBalance'],
       ),
+      hasAmountDue:
+          (data['amount_due'] ??
+              data['amountDue'] ??
+              data['due_amount'] ??
+              order['amount_due']) !=
+          null,
       amountDue: _number(
         data['amount_due'] ??
             data['amountDue'] ??
@@ -446,9 +454,7 @@ class DeliveryDetailItem {
     // Prefer the locked order price from the delivery line; fall back to the
     // catalogue product price only when the line does not carry a price at all.
     final unitPrice = _number(
-      json['unit_price'] ??
-          json['unitPrice'] ??
-          product['price'],
+      json['unit_price'] ?? json['unitPrice'] ?? product['price'],
     );
     final discountPercent = _number(
       json['discount_percent'] ?? json['discountPercent'],

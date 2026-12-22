@@ -81,7 +81,7 @@ void main() {
       expect(find.text('No matching customers'), findsWidgets);
       await tester.tap(find.byTooltip('Clear search'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byIcon(Icons.add_rounded).last);
+      await tester.tap(find.byKey(const ValueKey('create_customer')));
       await tester.pumpAndSettle();
       final requestsBeforeCreate = provider.requests;
       final created = CustomerModel.fromJson({

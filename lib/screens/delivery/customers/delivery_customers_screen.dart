@@ -345,6 +345,7 @@ class _HeaderCard extends StatelessWidget {
             color: AppColors.deliveryGreen,
             borderRadius: BorderRadius.circular(10),
             child: InkWell(
+              key: const ValueKey('create_customer'),
               onTap: onAdd,
               borderRadius: BorderRadius.circular(10),
               child: const SizedBox(

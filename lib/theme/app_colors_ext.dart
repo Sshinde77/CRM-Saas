@@ -94,7 +94,7 @@ class AppColorsExt extends ThemeExtension<AppColorsExt> {
     Color(0xFF101010),
   ];
   static Color foreground(Color color) => color.computeLuminance() > .179
-      ? const Color(0xFF080B10)
+      ? const Color(0xFF000000)
       : const Color(0xFFFFFFFF);
   factory AppColorsExt.fromPrimary(Color primary, {required bool dark}) {
     final hsl = HSLColor.fromColor(primary);

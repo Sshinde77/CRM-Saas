@@ -38,10 +38,13 @@ class _DeliveryShellState extends State<DeliveryShell> {
       body: IndexedStack(
         index: _navToStack[_navIndex] ?? 0,
         children: [
-          DeliveryDashboardScreen(insideShell: true),
-          AssignedDeliveriesScreen(insideShell: true),
-          DeliveryAttendanceScreen(insideShell: true),
-          DeliveryCollectionListScreen(insideShell: true),
+          DeliveryDashboardScreen(insideShell: true, active: _navIndex == 0),
+          AssignedDeliveriesScreen(insideShell: true, active: _navIndex == 1),
+          DeliveryAttendanceScreen(insideShell: true, active: _navIndex == 3),
+          DeliveryCollectionListScreen(
+            insideShell: true,
+            active: _navIndex == 4,
+          ),
         ],
       ),
       bottomNavigationBar: DeliveryBottomNavigation(

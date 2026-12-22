@@ -1,4 +1,4 @@
-﻿import 'package:cached_network_image/cached_network_image.dart';
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
 import 'package:crm_saas/core/theme/app_text_styles.dart';
@@ -35,7 +35,6 @@ class SalesManagerDashboardScreen extends StatefulWidget {
 
 class _SalesManagerDashboardScreenState
     extends State<SalesManagerDashboardScreen> {
-  static const double _monthlyTarget = 80000;
   static const Duration _dashboardCacheTtl = Duration(minutes: 5);
   static Future<_DashboardData>? _cachedDashboardFuture;
   static DateTime? _cachedDashboardAt;
@@ -79,10 +78,14 @@ class _SalesManagerDashboardScreenState
   }
 
   Future<_DashboardData> _loadDashboard() async {
-    final provider = ApiProviderScope.of(context);
+    final provider = ApiProviderScope.read(context);
+    bool verified = true;
     final results = await Future.wait([
       provider.fetchSalesDashboard(period: _selectedPeriod),
-      provider.fetchMyAttendance().catchError((_) => <Map<String, dynamic>>[]),
+      provider.fetchMyAttendance().catchError((_) {
+        verified = false;
+        return <Map<String, dynamic>>[];
+      }),
     ]);
 
     final json = results[0] as Map<String, dynamic>;
@@ -102,7 +105,11 @@ class _SalesManagerDashboardScreenState
 
     _AttendanceRecord? attendance;
     if (todayRecord != null) {
-      final checkInRaw = todayRecord['office_check_in']?.toString();
+      final checkInRaw =
+          (todayRecord['office_check_in'] ?? todayRecord['check_in'])
+              ?.toString();
+      if (checkInRaw != null && DateTime.tryParse(checkInRaw) == null)
+        verified = false;
       attendance = _AttendanceRecord(
         date: DateTime.parse(todayStr),
         checkIn: checkInRaw != null ? DateTime.tryParse(checkInRaw) : null,
@@ -110,6 +117,10 @@ class _SalesManagerDashboardScreenState
     }
 
     return _DashboardData(
+      attendanceVerified: verified,
+      counters: json['summary'] is Map<String, dynamic>
+          ? json['summary'] as Map<String, dynamic>
+          : const {},
       userName: user?.name.trim().isNotEmpty == true
           ? user!.name.trim()
           : 'User',
@@ -227,9 +238,8 @@ class _SalesManagerDashboardScreenState
 
   @override
   Widget build(BuildContext context) {
-    final textScaler = MediaQuery.textScalerOf(
-      context,
-    ).clamp(minScaleFactor: 0.9, maxScaleFactor: 1.2);
+    final textScaler = MediaQuery.textScalerOf(context)
+        .clamp(minScaleFactor: 0.9, maxScaleFactor: 1.2);
     return MediaQuery(
       data: MediaQuery.of(context).copyWith(textScaler: textScaler),
       child: Scaffold(
@@ -246,6 +256,20 @@ class _SalesManagerDashboardScreenState
           future: _future,
           builder: (context, snapshot) {
             final data = snapshot.data;
+            if (data != null && !data.attendanceVerified) {
+              return FloatingActionButton.extended(
+                heroTag: null,
+                onPressed: () async {
+                  try {
+                    await _refresh();
+                  } catch (_) {
+                    /* Dashboard displays failure */
+                  }
+                },
+                label: const Text('Retry attendance'),
+                icon: const Icon(Icons.refresh),
+              );
+            }
             if (data == null || data.isCheckedIn) {
               return const SizedBox.shrink();
             }
@@ -448,9 +472,16 @@ class _SalesManagerDashboardScreenState
   }
 
   void _openAttendance() {
-    Navigator.of(
-      context,
-    ).push(MaterialPageRoute(builder: (_) => const DeliveryAttendanceScreen()));
+    Navigator.of(context)
+        .push(
+          MaterialPageRoute(builder: (_) => const DeliveryAttendanceScreen()),
+        )
+        .then((_) {
+          if (mounted)
+            setState(() {
+              _future = _getDashboardFuture(force: true);
+            });
+        });
   }
 }
 
@@ -680,14 +711,14 @@ class _StatsGrid extends StatelessWidget {
       ),
       _StatCardData(
         'Visits Today',
-        data.visitsToday.toString(),
+        data.countOf('visits_today')?.toString() ?? '—',
         Icons.calendar_month_outlined,
         const Color(0xFF2563EB),
         AppColors.deliveryKpiAquaBg,
       ),
       _StatCardData(
         'Pending Follow-ups',
-        data.pendingFollowUps.toString(),
+        data.countOf('pending_follow_ups')?.toString() ?? '—',
         Icons.history_rounded,
         const Color(0xFFF97316),
         AppColors.deliveryKpiYellowBg,
@@ -773,10 +804,6 @@ class _SalesTargetCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final progress =
-        (data.monthlySales / _SalesManagerDashboardScreenState._monthlyTarget)
-            .clamp(0.0, 1.0);
-    final percent = (progress * 100).round();
     final statuses = [
       _SalesSummaryData(
         label: 'Total Orders',
@@ -817,7 +844,7 @@ class _SalesTargetCard extends StatelessWidget {
             children: [
               Expanded(
                 child: Text(
-                  'Sales Target',
+                  'Sales summary',
                   style: AppTextStyles.bodyStrong.copyWith(
                     color: AppColors.deliveryDashboardText,
                   ),
@@ -859,7 +886,7 @@ class _SalesTargetCard extends StatelessWidget {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        'Monthly sales of ${_currency(_SalesManagerDashboardScreenState._monthlyTarget)} target',
+                        'Sales for selected period',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: AppTextStyles.small,
@@ -867,25 +894,7 @@ class _SalesTargetCard extends StatelessWidget {
                     ],
                   ),
                 ),
-                Text(
-                  '$percent%',
-                  style: AppTextStyles.bodyStrong.copyWith(
-                    color: AppColors.primary,
-                  ),
-                ),
               ],
-            ),
-          ),
-          const SizedBox(height: 8),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(999),
-            child: LinearProgressIndicator(
-              value: progress,
-              minHeight: 6,
-              backgroundColor: const Color(0xFFDDEFE4),
-              valueColor: const AlwaysStoppedAnimation<Color>(
-                AppColors.primary,
-              ),
             ),
           ),
           const SizedBox(height: 8),
@@ -994,9 +1003,9 @@ class _PrioritiesCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final rows = [
       _PriorityRowData(
-        'Overdue Follow-ups',
+        'Pending Follow-ups',
         'Customers need attention',
-        data.pendingFollowUps,
+        data.countOf('pending_follow_ups'),
         Icons.error_outline_rounded,
         AppColors.deliveryRed,
         onFollowUps,
@@ -1004,7 +1013,7 @@ class _PrioritiesCard extends StatelessWidget {
       _PriorityRowData(
         'Visits Today',
         'Planned for today',
-        data.visitsToday,
+        data.countOf('visits_today'),
         Icons.calendar_month_outlined,
         const Color(0xFF2563EB),
         onVisits,
@@ -1012,7 +1021,7 @@ class _PrioritiesCard extends StatelessWidget {
       _PriorityRowData(
         'Quotations Awaiting Response',
         'Awaiting customer reply',
-        data.quotationsAwaiting,
+        data.countOf('quotations_awaiting'),
         Icons.description_outlined,
         const Color(0xFFF97316),
         onQuotations,
@@ -1020,7 +1029,7 @@ class _PrioritiesCard extends StatelessWidget {
       _PriorityRowData(
         'Deliveries Today',
         'Scheduled deliveries',
-        data.deliveriesToday,
+        data.countOf('deliveries_today'),
         Icons.local_shipping_outlined,
         AppColors.primary,
         null,
@@ -1265,7 +1274,7 @@ class _PriorityRow extends StatelessWidget {
                 ),
               ),
               Text(
-                row.count.toString(),
+                row.count?.toString() ?? '—',
                 style: AppTextStyles.importantNumber.copyWith(color: row.color),
               ),
               const SizedBox(width: 5),
@@ -1762,7 +1771,12 @@ class _DashboardData {
   final List<_VisitRecord> visits;
   final _SalesDashboardSummary summary;
 
+  final Map<String, dynamic> counters;
+  int? countOf(String key) => int.tryParse('${counters[key]}');
+  final bool attendanceVerified;
   const _DashboardData({
+    this.counters = const {},
+    this.attendanceVerified = false,
     required this.userName,
     required this.profilePhoto,
     required this.customers,
@@ -1976,7 +1990,7 @@ class _StatCardData {
 class _PriorityRowData {
   final String title;
   final String subtitle;
-  final int count;
+  final int? count;
   final IconData icon;
   final Color color;
   final VoidCallback? onTap;

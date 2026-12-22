@@ -100,7 +100,6 @@ class _LoginScreenState extends State<LoginScreen> {
     setState(() => _isLoading = true);
     try {
       final apiProvider = ApiProviderScope.of(context);
-      await PushNotificationService.instance.requestPermissionBeforeLogin();
       final session = await apiProvider.login(
         email: _emailController.text.trim(),
         password: _passwordController.text,
@@ -202,7 +201,6 @@ class _LoginScreenState extends State<LoginScreen> {
     if (_isLoading) return;
     setState(() => _isLoading = true);
     try {
-      await PushNotificationService.instance.requestPermissionBeforeLogin();
       final idToken = await GoogleAuthService().signIn();
       if (idToken == null || !mounted) return;
       final apiProvider = ApiProviderScope.of(context);
@@ -236,7 +234,6 @@ class _LoginScreenState extends State<LoginScreen> {
     if (_isLoading) return;
     setState(() => _isLoading = true);
     try {
-      await PushNotificationService.instance.requestPermissionBeforeLogin();
       final apple = await AppleAuthService().signIn();
       if (apple == null || !mounted) return;
       final apiProvider = ApiProviderScope.of(context);
@@ -285,311 +282,344 @@ class _LoginScreenState extends State<LoginScreen> {
         systemNavigationBarColor: Colors.transparent,
       ),
       child: GestureDetector(
-      onTap: () {
-        setState(() => _countryMenuOpen = false);
-        FocusScope.of(context).unfocus();
-      },
-      child: Scaffold(
-        backgroundColor: pageBg,
-        body: SafeArea(
-          child: Center(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 380),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 28,
-                    vertical: 28,
-                  ),
-                  decoration: BoxDecoration(
-                    color: cardBg,
-                    borderRadius: BorderRadius.circular(36),
-                    border: Border.all(color: cardBorder),
-                    boxShadow: const [
-                      BoxShadow(
-                        color: shadowColor,
-                        blurRadius: 28,
-                        offset: Offset(0, 18),
-                      ),
-                    ],
-                  ),
-                  child: Form(
-                    key: _formKey,
-                    autovalidateMode: AutovalidateMode.onUserInteraction,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Center(
-                          child: Image.asset('assets/logo/1.png', height: 90),
+        onTap: () {
+          setState(() => _countryMenuOpen = false);
+          FocusScope.of(context).unfocus();
+        },
+        child: Scaffold(
+          backgroundColor: pageBg,
+          body: SafeArea(
+            child: Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 24,
+                ),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 380),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 28,
+                      vertical: 28,
+                    ),
+                    decoration: BoxDecoration(
+                      color: cardBg,
+                      borderRadius: BorderRadius.circular(36),
+                      border: Border.all(color: cardBorder),
+                      boxShadow: const [
+                        BoxShadow(
+                          color: shadowColor,
+                          blurRadius: 28,
+                          offset: Offset(0, 18),
                         ),
-                        const SizedBox(height: 16),
-                        const Text(
-                          'Welcome back',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 20,
-                            fontWeight: FontWeight.w800,
-                            color: headingText,
-                            letterSpacing: -0.3,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        const Text(
-                          'Sign in to your workspace to continue',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(fontSize: 13, color: bodyText),
-                        ),
-                        const SizedBox(height: 24),
-                        if (!_phoneLoginUnavailable) _buildTabSwitcher(),
-                        const SizedBox(height: 18),
-                        if (!_isPhoneTab || _phoneLoginUnavailable) ...[
-                          const _FieldLabel('Email'),
-                          const SizedBox(height: 8),
-                          TextFormField(
-                            controller: _emailController,
-                            keyboardType: TextInputType.emailAddress,
-                            style: const TextStyle(
-                              color: headingText,
-                              fontSize: 14,
-                            ),
-                            validator: (value) {
-                              if (value == null || value.trim().isEmpty) {
-                                return 'Email is required';
-                              }
-                              if (!value.contains('@')) {
-                                return 'Enter a valid email';
-                              }
-                              return null;
-                            },
-                            decoration: _pillDecoration(
-                              hint: 'you@company.com',
-                            ),
-                          ),
-                          const SizedBox(height: 14),
-                          const _FieldLabel('Password'),
-                          const SizedBox(height: 8),
-                          TextFormField(
-                            controller: _passwordController,
-                            obscureText: _obscurePassword,
-                            style: const TextStyle(
-                              color: headingText,
-                              fontSize: 14,
-                            ),
-                            validator: (value) {
-                              if (value == null || value.isEmpty) {
-                                return 'Password is required';
-                              }
-                              return null;
-                            },
-                            decoration: _pillDecoration(
-                              hint: 'Enter your password',
-                              suffixIcon: IconButton(
-                                icon: Icon(
-                                  _obscurePassword
-                                      ? Icons.visibility_outlined
-                                      : Icons.visibility_off_outlined,
-                                  color: mutedText,
-                                  size: 20,
-                                ),
-                                onPressed: () => setState(
-                                  () => _obscurePassword = !_obscurePassword,
-                                ),
-                              ),
-                            ),
-                          ),
-                          Align(
-                            alignment: Alignment.centerRight,
-                            child: Padding(
-                              padding: const EdgeInsets.only(top: 8, right: 6),
-                              child: GestureDetector(
-                                onTap: () {},
-                                child: const Text(
-                                  'Forgot Password?',
-                                  style: TextStyle(
-                                    color: primary,
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 14),
-                          _PrimaryButton(
-                            label: 'Sign in',
-                            isLoading: _isLoading,
-                            onPressed: _handleSignIn,
-                          ),
-                        ] else ...[
-                          const _FieldLabel('Phone Number'),
-                          const SizedBox(height: 8),
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              InkWell(
-                                borderRadius: BorderRadius.circular(20),
-                                onTap: () => setState(
-                                  () => _countryMenuOpen = !_countryMenuOpen,
-                                ),
-                                child: Container(
-                                  height: 52,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 14,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: Colors.white,
-                                    borderRadius: BorderRadius.circular(20),
-                                    border: Border.all(
-                                      color: _countryMenuOpen
-                                          ? primary
-                                          : border,
-                                      width: 1.4,
+                      ],
+                    ),
+                    child: Form(
+                      key: _formKey,
+                      autovalidateMode: AutovalidateMode.onUserInteraction,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Center(
+                            child: Image.asset(
+                              'assets/logo/1.png',
+                              height: 90,
+                              cacheWidth: 270,
+                              errorBuilder: (context, error, stackTrace) =>
+                                  const SizedBox(
+                                    height: 90,
+                                    child: Center(
+                                      child: Text(
+                                        'Beas Suite',
+                                        style: TextStyle(
+                                          color: headingText,
+                                          fontWeight: FontWeight.w800,
+                                          fontSize: 26,
+                                        ),
+                                      ),
                                     ),
                                   ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Text(
-                                        _selectedCountry.iso,
-                                        style: const TextStyle(
-                                          color: headingText,
-                                          fontWeight: FontWeight.w700,
-                                          fontSize: 14,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 4),
-                                      Text(
-                                        _selectedCountry.dialCode,
-                                        style: const TextStyle(
-                                          color: headingText,
-                                          fontSize: 14,
-                                        ),
-                                      ),
-                                      Icon(
-                                        _countryMenuOpen
-                                            ? Icons.keyboard_arrow_up_rounded
-                                            : Icons.keyboard_arrow_down_rounded,
-                                        color: mutedText,
-                                        size: 18,
-                                      ),
-                                    ],
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          const Text(
+                            'Welcome back',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.w800,
+                              color: headingText,
+                              letterSpacing: -0.3,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          const Text(
+                            'Sign in to your workspace to continue',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(fontSize: 13, color: bodyText),
+                          ),
+                          const SizedBox(height: 24),
+                          if (!_phoneLoginUnavailable) _buildTabSwitcher(),
+                          const SizedBox(height: 18),
+                          if (!_isPhoneTab || _phoneLoginUnavailable) ...[
+                            const _FieldLabel('Email'),
+                            const SizedBox(height: 8),
+                            TextFormField(
+                              controller: _emailController,
+                              keyboardType: TextInputType.emailAddress,
+                              style: const TextStyle(
+                                color: headingText,
+                                fontSize: 14,
+                              ),
+                              validator: (value) {
+                                if (value == null || value.trim().isEmpty) {
+                                  return 'Email is required';
+                                }
+                                if (!value.contains('@')) {
+                                  return 'Enter a valid email';
+                                }
+                                return null;
+                              },
+                              decoration: _pillDecoration(
+                                hint: 'you@company.com',
+                              ),
+                            ),
+                            const SizedBox(height: 14),
+                            const _FieldLabel('Password'),
+                            const SizedBox(height: 8),
+                            TextFormField(
+                              controller: _passwordController,
+                              obscureText: _obscurePassword,
+                              style: const TextStyle(
+                                color: headingText,
+                                fontSize: 14,
+                              ),
+                              validator: (value) {
+                                if (value == null || value.isEmpty) {
+                                  return 'Password is required';
+                                }
+                                return null;
+                              },
+                              decoration: _pillDecoration(
+                                hint: 'Enter your password',
+                                suffixIcon: IconButton(
+                                  icon: Icon(
+                                    _obscurePassword
+                                        ? Icons.visibility_outlined
+                                        : Icons.visibility_off_outlined,
+                                    color: mutedText,
+                                    size: 20,
+                                  ),
+                                  onPressed: () => setState(
+                                    () => _obscurePassword = !_obscurePassword,
                                   ),
                                 ),
                               ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: TextFormField(
-                                  controller: _phoneController,
-                                  keyboardType: TextInputType.phone,
-                                  maxLength: 14,
-                                  style: const TextStyle(
-                                    color: headingText,
-                                    fontSize: 14,
+                            ),
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: Padding(
+                                padding: const EdgeInsets.only(
+                                  top: 8,
+                                  right: 6,
+                                ),
+                                child: GestureDetector(
+                                  onTap: () {},
+                                  child: const Text(
+                                    'Forgot Password?',
+                                    style: TextStyle(
+                                      color: primary,
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w700,
+                                    ),
                                   ),
-                                  buildCounter:
-                                      (
-                                        _, {
-                                        required currentLength,
-                                        required isFocused,
-                                        maxLength,
-                                      }) => null,
-                                  decoration: _pillDecoration(
-                                    hint: '98450 11223',
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 14),
+                            _PrimaryButton(
+                              label: 'Sign in',
+                              isLoading: _isLoading,
+                              onPressed: _handleSignIn,
+                            ),
+                          ] else ...[
+                            const _FieldLabel('Phone Number'),
+                            const SizedBox(height: 8),
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                InkWell(
+                                  borderRadius: BorderRadius.circular(20),
+                                  onTap: () => setState(
+                                    () => _countryMenuOpen = !_countryMenuOpen,
                                   ),
+                                  child: Container(
+                                    height: 52,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 14,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: Colors.white,
+                                      borderRadius: BorderRadius.circular(20),
+                                      border: Border.all(
+                                        color: _countryMenuOpen
+                                            ? primary
+                                            : border,
+                                        width: 1.4,
+                                      ),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          _selectedCountry.iso,
+                                          style: const TextStyle(
+                                            color: headingText,
+                                            fontWeight: FontWeight.w700,
+                                            fontSize: 14,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 4),
+                                        Text(
+                                          _selectedCountry.dialCode,
+                                          style: const TextStyle(
+                                            color: headingText,
+                                            fontSize: 14,
+                                          ),
+                                        ),
+                                        Icon(
+                                          _countryMenuOpen
+                                              ? Icons.keyboard_arrow_up_rounded
+                                              : Icons
+                                                    .keyboard_arrow_down_rounded,
+                                          color: mutedText,
+                                          size: 18,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: TextFormField(
+                                    controller: _phoneController,
+                                    keyboardType: TextInputType.phone,
+                                    maxLength: 14,
+                                    style: const TextStyle(
+                                      color: headingText,
+                                      fontSize: 14,
+                                    ),
+                                    buildCounter:
+                                        (
+                                          _, {
+                                          required currentLength,
+                                          required isFocused,
+                                          maxLength,
+                                        }) => null,
+                                    decoration: _pillDecoration(
+                                      hint: '98450 11223',
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            AnimatedCrossFade(
+                              duration: const Duration(milliseconds: 150),
+                              crossFadeState: _countryMenuOpen
+                                  ? CrossFadeState.showFirst
+                                  : CrossFadeState.showSecond,
+                              firstChild: _buildCountryList(),
+                              secondChild: const SizedBox(
+                                width: double.infinity,
+                              ),
+                            ),
+                            const SizedBox(height: 18),
+                            _PrimaryButton(
+                              label: 'Get OTP',
+                              isLoading: _isLoading,
+                              onPressed: _handleSignIn,
+                            ),
+                          ],
+                          const SizedBox(height: 20),
+                          Row(
+                            children: [
+                              const Expanded(
+                                child: Divider(
+                                  color: borderStrong,
+                                  thickness: 1,
+                                ),
+                              ),
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                ),
+                                child: Text(
+                                  'or continue with',
+                                  style: TextStyle(
+                                    color: lightMutedText,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                              const Expanded(
+                                child: Divider(
+                                  color: borderStrong,
+                                  thickness: 1,
                                 ),
                               ),
                             ],
                           ),
-                          AnimatedCrossFade(
-                            duration: const Duration(milliseconds: 150),
-                            crossFadeState: _countryMenuOpen
-                                ? CrossFadeState.showFirst
-                                : CrossFadeState.showSecond,
-                            firstChild: _buildCountryList(),
-                            secondChild: const SizedBox(width: double.infinity),
+                          const SizedBox(height: 14),
+                          _GoogleSignInButton(
+                            onTap: _isLoading ? null : _handleGoogleSignIn,
                           ),
-                          const SizedBox(height: 18),
-                          _PrimaryButton(
-                            label: 'Get OTP',
-                            isLoading: _isLoading,
-                            onPressed: _handleSignIn,
-                          ),
-                        ],
-                        const SizedBox(height: 20),
-                        Row(
-                          children: [
-                            const Expanded(
-                              child: Divider(color: borderStrong, thickness: 1),
-                            ),
-                            Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                              ),
-                              child: Text(
-                                'or continue with',
-                                style: TextStyle(
-                                  color: lightMutedText,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
-                            ),
-                            const Expanded(
-                              child: Divider(color: borderStrong, thickness: 1),
+                          if (AppleAuthService.isSupported) ...[
+                            const SizedBox(height: 12),
+                            _AppleSignInButton(
+                              onTap: _isLoading ? null : _handleAppleSignIn,
                             ),
                           ],
-                        ),
-                        const SizedBox(height: 14),
-                        _GoogleSignInButton(
-                          onTap: _isLoading ? null : _handleGoogleSignIn,
-                        ),
-                        if (AppleAuthService.isSupported) ...[
-                          const SizedBox(height: 12),
-                          _AppleSignInButton(
-                            onTap: _isLoading ? null : _handleAppleSignIn,
-                          ),
+                          // Registration link is intentionally hidden from the
+                          // login page for now. The registration screen remains
+                          // available for future use.
+                          // const SizedBox(height: 18),
+                          // Row(
+                          //   mainAxisAlignment: MainAxisAlignment.center,
+                          //   children: [
+                          //     const Text(
+                          //       'New organization? ',
+                          //       style: TextStyle(color: mutedText, fontSize: 14),
+                          //     ),
+                          //     GestureDetector(
+                          //       onTap: () {
+                          //         Navigator.push(
+                          //           context,
+                          //           MaterialPageRoute(
+                          //             builder: (_) => const RegisterScreen(),
+                          //           ),
+                          //         );
+                          //       },
+                          //       child: const Text(
+                          //         'Register here',
+                          //         style: TextStyle(
+                          //           color: primary,
+                          //           fontWeight: FontWeight.w700,
+                          //           fontSize: 14,
+                          //         ),
+                          //       ),
+                          //     ),
+                          //   ],
+                          // ),
                         ],
-                        // Registration link is intentionally hidden from the
-                        // login page for now. The registration screen remains
-                        // available for future use.
-                        // const SizedBox(height: 18),
-                        // Row(
-                        //   mainAxisAlignment: MainAxisAlignment.center,
-                        //   children: [
-                        //     const Text(
-                        //       'New organization? ',
-                        //       style: TextStyle(color: mutedText, fontSize: 14),
-                        //     ),
-                        //     GestureDetector(
-                        //       onTap: () {
-                        //         Navigator.push(
-                        //           context,
-                        //           MaterialPageRoute(
-                        //             builder: (_) => const RegisterScreen(),
-                        //           ),
-                        //         );
-                        //       },
-                        //       child: const Text(
-                        //         'Register here',
-                        //         style: TextStyle(
-                        //           color: primary,
-                        //           fontWeight: FontWeight.w700,
-                        //           fontSize: 14,
-                        //         ),
-                        //       ),
-                        //     ),
-                        //   ],
-                        // ),
-                      ],
+                      ),
                     ),
                   ),
                 ),
               ),
             ),
           ),
-        ),
-      ), // Scaffold
+        ), // Scaffold
       ), // GestureDetector
     ); // AnnotatedRegion
   }
@@ -857,13 +887,18 @@ class _GoogleSignInButton extends StatelessWidget {
               children: [
                 _GoogleLogoIcon(size: 22),
                 SizedBox(width: 12),
-                Text(
-                  'Continue with Google',
-                  style: TextStyle(
-                    color: _LoginScreenState.headingText,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: 0.1,
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      'Continue with Google',
+                      style: TextStyle(
+                        color: _LoginScreenState.headingText,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: 0.1,
+                      ),
+                    ),
                   ),
                 ),
               ],

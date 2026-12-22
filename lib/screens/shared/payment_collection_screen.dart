@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+
+import '../../models/field_work.dart';
+import '../../models/list_pagination.dart';
 import '../../widgets/app_skeleton.dart';
 
 import 'package:crm_saas/core/theme/app_text_styles.dart';
@@ -76,7 +79,20 @@ class _PaymentCollectionScreenState extends State<PaymentCollectionScreen> {
       _error = null;
     });
     try {
-      final customers = await ApiProviderScope.of(context).fetchCustomers();
+      final provider = ApiProviderScope.read(context);
+      final pagination = ListPagination()..pageSize = 100;
+      final customers = <CustomerModel>[];
+      try {
+        do {
+          final rows = await provider.fetchCustomers(pagination: pagination);
+          if (!mounted) return;
+          customers.addAll(rows);
+          if (rows.isEmpty || pagination.page >= pagination.totalPages) break;
+          pagination.page++;
+        } while (true);
+      } finally {
+        pagination.dispose();
+      }
       if (!mounted) return;
       setState(() {
         _customers = customers;
@@ -94,7 +110,8 @@ class _PaymentCollectionScreenState extends State<PaymentCollectionScreen> {
             break;
           }
         }
-        if (initialCustomer != null) {
+        initialCustomer ??= await provider.fetchCustomerById(initialCustomerId);
+        if (mounted) {
           await _selectCustomer(_PaymentCustomer.fromModel(initialCustomer));
         }
       }
@@ -129,7 +146,11 @@ class _PaymentCollectionScreenState extends State<PaymentCollectionScreen> {
       });
     } catch (_) {
       if (!mounted) return;
-      setState(() => _loadingDetail = false);
+      setState(() {
+        _loadingDetail = false;
+        _selectedCustomer = null;
+        _amountController.clear();
+      });
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Could not load pending amount.')),
       );
@@ -170,7 +191,15 @@ class _PaymentCollectionScreenState extends State<PaymentCollectionScreen> {
   }
 
   Future<void> _recordCollection() async {
+    if (_submitting || _pickingProof || _loadingDetail) return;
     if (!_formKey.currentState!.validate() || _selectedCustomer == null) return;
+    final customerId = _selectedCustomer!.id.toString();
+    final amount = _amountCollected;
+    final originalInput = _amountController.text;
+    final mode = _paymentMode;
+    final reference = _referenceController.text;
+    final notes = _notesController.text;
+    if (!amount.isFinite || amount <= 0 || amount > _amountDue) return;
     setState(() => _submitting = true);
     try {
       final provider = ApiProviderScope.of(context);
@@ -185,28 +214,17 @@ class _PaymentCollectionScreenState extends State<PaymentCollectionScreen> {
       }
 
       final collectionResult = await provider.recordCustomerCollection(
-        customerId: _selectedCustomer!.id.toString(),
-        amount: _amountCollected,
-        paymentMethod: _paymentMode,
+        customerId: customerId,
+        amount: amount,
+        paymentMethod: mode,
         paymentDate: _apiDate(DateTime.now()),
-        reference: _referenceController.text,
-        notes: _notesController.text,
+        reference: reference,
+        notes: notes,
         paymentProofUrl: paymentProofUrl,
       );
       if (!mounted) return;
-      final collectionStatus =
-          (collectionResult['status'] ?? '').toString().toLowerCase();
-      final isAwaitingApproval = collectionStatus == 'awaiting_approval' ||
-          collectionStatus == 'pending' ||
-          collectionStatus == 'submitted';
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            isAwaitingApproval
-                ? 'Collection submitted. It is awaiting approval; the customer\'s receipt will be sent after approval.'
-                : 'Collection recorded successfully.',
-          ),
-        ),
+        SnackBar(content: Text(collectionFeedback(collectionResult))),
       );
       Navigator.of(context).pop(true);
     } catch (e) {
@@ -229,10 +247,19 @@ class _PaymentCollectionScreenState extends State<PaymentCollectionScreen> {
         // Parse "at most N can still be collected" from the 409 message and
         // cap the amount field so the user can re-submit without editing.
         final remaining = _parseRemainingAmount(message);
-        await _loadCustomers();
+        final previous = _selectedCustomer;
+        if (previous != null && previous.id.toString() == customerId)
+          await _selectCustomer(previous);
         if (!mounted) return;
-        if (remaining != null && remaining >= 0) {
-          _amountController.text = _plainAmount(remaining);
+        if (_selectedCustomer?.id.toString() == customerId &&
+            remaining != null &&
+            remaining >= 0 &&
+            remaining <= _amountDue) {
+          _amountController.text = _plainAmount(
+            remaining < amount ? remaining : amount,
+          );
+        } else if (_selectedCustomer?.id.toString() == customerId) {
+          _amountController.text = originalInput;
         }
       }
     } finally {
@@ -449,7 +476,8 @@ class _PaymentCollectionScreenState extends State<PaymentCollectionScreen> {
               const SizedBox(height: 8),
               FormField<_PaymentCustomer>(
                 initialValue: _selectedCustomer,
-                validator: (v) => v == null ? 'Please select customer' : null,
+                validator: (v) =>
+                    _selectedCustomer == null ? 'Please select customer' : null,
                 builder: (field) => InkWell(
                   borderRadius: BorderRadius.circular(10),
                   onTap: _loadingDetail || _submitting
@@ -461,7 +489,10 @@ class _PaymentCollectionScreenState extends State<PaymentCollectionScreen> {
                               customers: _customers
                                   .where(
                                     (customer) =>
-                                        (customer.outstanding ?? 0) > 0,
+                                        (customer.collectableAmount ??
+                                            customer.outstanding ??
+                                            0) >
+                                        0,
                                   )
                                   .toList(),
                               selectedCustomerId: _selectedCustomer?.id

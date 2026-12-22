@@ -333,7 +333,8 @@ class _CreateDeliveryCustomerScreenState
       return null;
     }
     final parts = (value ?? '').split(',');
-    if (parts.length != 2) return 'Pick a location on Google Maps';
+    if (parts.length != 2)
+      return 'Enter latitude, longitude or choose a map pin';
     final latitude = double.tryParse(parts[0].trim());
     final longitude = double.tryParse(parts[1].trim());
     if (latitude == null ||
@@ -648,12 +649,14 @@ class _CreateDeliveryCustomerScreenState
                               controller: _location,
                               focusNode: _locationFocus,
                               enabled: !_saving,
-                              readOnly: true,
-                              onTap: _saving ? null : _pickLocation,
-                              decoration: _decoration('Tap to pick on map')
+                              onChanged: (_) {
+                                if (_pickedLocation != null)
+                                  setState(() => _pickedLocation = null);
+                              },
+                              decoration: _decoration('Latitude, longitude')
                                   .copyWith(
                                     helperText:
-                                        'Address, city and pincode fill automatically',
+                                        'Enter coordinates or tap the map icon',
                                     prefixIcon: const Icon(
                                       Icons.my_location_rounded,
                                       color: _green,

@@ -67,6 +67,7 @@ class ThemeSettingsScreen extends StatelessWidget {
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 480),
                 child: ColorPicker(
+                  portraitOnly: true,
                   pickerColor: controller.primary,
                   onColorChanged: controller.setPrimary,
                   enableAlpha: false,

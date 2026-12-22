@@ -1,5 +1,7 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
+
 import '../../../widgets/app_skeleton.dart';
+
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../constants/app_colors.dart';
@@ -8,6 +10,7 @@ import '../../../models/customer_activity_models.dart';
 import '../../../models/customer_model.dart';
 import '../../../providers/api_provider.dart';
 import '../../../widgets/customer_avatar.dart';
+import '../../../widgets/sales_manager/sales_manager_shared_shell.dart';
 import '../../../widgets/delivery/delivery_top_bar.dart';
 import '../../shared/map_location_view_screen.dart';
 import '../../admin/customers/add_customer_screen.dart';
@@ -133,8 +136,10 @@ class _DeliveryCustomerDetailScreenState
     final customerId = _customer?.id ?? widget.customerId;
     Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) =>
-            CreateDeliveryOrderScreen(initialCustomerId: customerId),
+        builder: (_) => CreateDeliveryOrderScreen(
+          initialCustomerId: customerId,
+          assignDeliveryPartner: isSalesManagerSession(context),
+        ),
       ),
     );
   }
@@ -148,13 +153,14 @@ class _DeliveryCustomerDetailScreenState
     );
   }
 
-  void _openCreateVisit() {
+  Future<void> _openCreateVisit() async {
     final customerId = _customer?.id ?? widget.customerId;
-    Navigator.of(context).push(
+    final saved = await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => CreateVisitPage(initialCustomerId: customerId),
       ),
     );
+    if (saved != null && mounted) await _load();
   }
 
   void _openEditCustomer() {
@@ -172,9 +178,8 @@ class _DeliveryCustomerDetailScreenState
 
   @override
   Widget build(BuildContext context) {
-    final scaler = MediaQuery.textScalerOf(
-      context,
-    ).clamp(minScaleFactor: 0.9, maxScaleFactor: 1.2);
+    final scaler = MediaQuery.textScalerOf(context)
+        .clamp(minScaleFactor: 0.9, maxScaleFactor: 1.2);
     final customer = _customer;
     return MediaQuery(
       data: MediaQuery.of(context).copyWith(textScaler: scaler),
@@ -1110,7 +1115,6 @@ class _ErrorState extends StatelessWidget {
     ),
   );
 }
-
 
 BoxDecoration _cardDecoration() => BoxDecoration(
   color: AppColors.surface,

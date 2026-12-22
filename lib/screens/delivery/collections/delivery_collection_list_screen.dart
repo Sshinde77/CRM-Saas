@@ -1,6 +1,8 @@
 import '../../../models/list_pagination.dart';
 import '../../../widgets/list_pagination_bar.dart';
+
 import 'package:flutter/material.dart';
+
 import '../../../widgets/app_skeleton.dart';
 
 import 'package:crm_saas/core/theme/app_text_styles.dart';
@@ -25,8 +27,13 @@ import '../../shared/payment_collection_screen.dart';
 enum _TabKind { toCollect, collected, completed }
 
 class DeliveryCollectionListScreen extends StatefulWidget {
+  final bool active;
   final bool insideShell;
-  const DeliveryCollectionListScreen({super.key, this.insideShell = false});
+  const DeliveryCollectionListScreen({
+    super.key,
+    this.active = true,
+    this.insideShell = false,
+  });
 
   @override
   State<DeliveryCollectionListScreen> createState() =>
@@ -35,6 +42,21 @@ class DeliveryCollectionListScreen extends StatefulWidget {
 
 class _DeliveryCollectionListScreenState
     extends State<DeliveryCollectionListScreen> {
+  @override
+  void didUpdateWidget(covariant DeliveryCollectionListScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active && !oldWidget.active) {
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!mounted || !widget.active) return;
+        try {
+          await _refresh();
+        } catch (_) {
+          /* The screen presents the request error. */
+        }
+      });
+    }
+  }
+
   final _scaffoldKey = GlobalKey<ScaffoldState>();
   bool _didStartLoad = false;
   _TabKind _activeTab = _TabKind.toCollect;
@@ -105,11 +127,7 @@ class _DeliveryCollectionListScreenState
         .where(
           (r) => _normalizeCollectionStatus(r.collectionStatus) != 'voided',
         )
-        .where(
-          (r) =>
-              tab != _TabKind.toCollect ||
-              r.collectableAmount > 0,
-        )
+        .where((r) => tab != _TabKind.toCollect || r.collectableAmount > 0)
         .toList();
 
     return _TabData(
@@ -129,14 +147,24 @@ class _DeliveryCollectionListScreenState
     }
   }
 
-  Future<void> _refresh() async => _loadTab(_activeTab);
+  Future<void> _refresh() async {
+    final tab = _activeTab;
+    _loadTab(tab);
+    try {
+      await _futures[tab];
+    } catch (_) {
+      /* FutureBuilder displays the error. */
+    }
+  }
 
   void _onTabSelected(_TabKind tab) {
     if (_activeTab == tab) return;
     _paginations[tab]!.reset();
     setState(() {
       _activeTab = tab;
-      _futures.remove(tab); // ensure loading state; never show another tab's data
+      _futures.remove(
+        tab,
+      ); // ensure loading state; never show another tab's data
     });
     _loadTab(tab);
   }
@@ -162,9 +190,8 @@ class _DeliveryCollectionListScreenState
 
   @override
   Widget build(BuildContext context) {
-    final textScaler = MediaQuery.textScalerOf(
-      context,
-    ).clamp(minScaleFactor: 0.9, maxScaleFactor: 1.2);
+    final textScaler = MediaQuery.textScalerOf(context)
+        .clamp(minScaleFactor: 0.9, maxScaleFactor: 1.2);
 
     return MediaQuery(
       data: MediaQuery.of(context).copyWith(textScaler: textScaler),
@@ -465,43 +492,45 @@ class _SummaryCard extends StatelessWidget {
             background: AppColors.deliveryRedSoft,
           ),
           const SizedBox(height: 10),
-          Builder(builder: (_) {
-            final tiles = <_CollectionInfo>[
-              _CollectionInfo(
-                icon: Icons.people_outline_rounded,
-                label: 'Customers',
-                value: '$customerCount',
-                color: AppColors.deliveryBlue,
-                background: AppColors.deliveryBlueSoft,
-              ),
-              _CollectionInfo(
-                icon: Icons.account_balance_wallet_outlined,
-                label: 'Outstanding',
-                value: _formatMoney(
-                  outstanding > 0 ? outstanding : amountToCollect,
-                ),
-                color: AppColors.deliveryOrange,
-                background: AppColors.deliveryOrangeSoft,
-              ),
-              if (showProcessing)
+          Builder(
+            builder: (_) {
+              final tiles = <_CollectionInfo>[
                 _CollectionInfo(
-                  icon: Icons.pending_actions_outlined,
-                  label: 'Processing',
-                  value: _formatMoney(processing),
-                  color: AppColors.deliveryGreen,
-                  background: AppColors.deliveryGreenSoft,
+                  icon: Icons.people_outline_rounded,
+                  label: 'Customers',
+                  value: '$customerCount',
+                  color: AppColors.deliveryBlue,
+                  background: AppColors.deliveryBlueSoft,
                 ),
-            ];
-            return Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                for (var i = 0; i < tiles.length; i++) ...[
-                  if (i > 0) const SizedBox(width: 8),
-                  Expanded(child: _CollectionMetricTile(info: tiles[i])),
+                _CollectionInfo(
+                  icon: Icons.account_balance_wallet_outlined,
+                  label: 'Outstanding',
+                  value: _formatMoney(
+                    outstanding > 0 ? outstanding : amountToCollect,
+                  ),
+                  color: AppColors.deliveryOrange,
+                  background: AppColors.deliveryOrangeSoft,
+                ),
+                if (showProcessing)
+                  _CollectionInfo(
+                    icon: Icons.pending_actions_outlined,
+                    label: 'Processing',
+                    value: _formatMoney(processing),
+                    color: AppColors.deliveryGreen,
+                    background: AppColors.deliveryGreenSoft,
+                  ),
+              ];
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (var i = 0; i < tiles.length; i++) ...[
+                    if (i > 0) const SizedBox(width: 8),
+                    Expanded(child: _CollectionMetricTile(info: tiles[i])),
+                  ],
                 ],
-              ],
-            );
-          }),
+              );
+            },
+          ),
         ],
       ),
     );

@@ -100,6 +100,12 @@ class _OrderProvider extends ApiProvider {
       : [];
 
   @override
+  Future<Map<String, dynamic>> fetchOrderById(String orderId) async {
+    expect(orderId, 'order-1');
+    return {'id': orderId, 'status': 'confirmed'};
+  }
+
+  @override
   Future<Map<String, dynamic>> createOrder({
     required Map<String, dynamic> request,
   }) async {
@@ -302,16 +308,13 @@ void main() {
     await tester.tap(find.text('Home Delivery'));
     await tester.pumpAndSettle();
 
-    final partnerField = find.byType(DropdownButtonFormField<String>).last;
+    final partnerField = find.byType(FormField<String>).last;
     expect(find.text('Delivery Partner *'), findsOneWidget);
     expect(
       tester.state<FormFieldState<String>>(partnerField).value,
       'partner-1',
     );
-    expect(
-      tester.widget<DropdownButtonFormField<String>>(partnerField).onChanged,
-      isNotNull,
-    );
+    expect(tester.widget<FormField<String>>(partnerField).enabled, isTrue);
     expect(provider.partnerRequests, 1);
     await tester.tap(partnerField);
     await tester.pumpAndSettle();
@@ -369,7 +372,7 @@ void main() {
       await tester.tap(find.text('Home Delivery'));
       await tester.pumpAndSettle();
 
-      final partnerField = find.byType(DropdownButtonFormField<String>).last;
+      final partnerField = find.byType(FormField<String>).last;
       expect(
         tester.state<FormFieldState<String>>(partnerField).value,
         'delivery-user-1',
@@ -426,7 +429,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Sales Order Preview'), findsNothing);
         expect(find.text('Select a delivery partner'), findsOneWidget);
-        final partnerField = find.byType(DropdownButtonFormField<String>).last;
+        final partnerField = find.byType(FormField<String>).last;
         await tester.ensureVisible(partnerField);
         await tester.tap(partnerField);
         await tester.pumpAndSettle();
@@ -489,7 +492,7 @@ void main() {
       await tester.ensureVisible(find.text('Home Delivery'));
       await tester.tap(find.text('Home Delivery'));
       await tester.pumpAndSettle();
-      final partnerField = find.byType(DropdownButtonFormField<String>).last;
+      final partnerField = find.byType(FormField<String>).last;
       await tester.ensureVisible(partnerField);
       await tester.tap(partnerField);
       await tester.pumpAndSettle();
@@ -597,7 +600,7 @@ void main() {
     await tester.pumpAndSettle();
     final outer = tester.state<ScrollableState>(find.byType(Scrollable).first);
     final inner = tester.state<ScrollableState>(
-      find.descendant(of: products, matching: find.byType(Scrollable)),
+      find.descendant(of: products, matching: find.byType(Scrollable)).first,
     );
     final outerOffset = outer.position.pixels;
     await tester.drag(products, const Offset(0, -200));
@@ -613,10 +616,10 @@ void main() {
     final service = ApiService(
       client: MockClient((request) async {
         expect(request.method, 'GET');
-        expect(
-          request.url.toString(),
-          'https://api.asynk.in/warehouses?is_active=true',
-        );
+        expect(request.url.scheme, 'https');
+        expect(request.url.path, '/warehouses');
+        expect(request.url.queryParameters['is_active'], 'true');
+        expect(request.url.queryParameters['page'], '1');
         expect(request.headers['accept'], 'application/json');
         expect(request.headers['Authorization'], 'Bearer test-session-token');
         return http.Response(
@@ -638,10 +641,10 @@ void main() {
       final service = ApiService(
         client: MockClient((request) async {
           expect(request.method, 'GET');
-          if (request.url.path == '/users/assignable') {
+          if (request.url.path == '/deliveries/partners') {
             return http.Response('{"detail":"Not found"}', 404);
           }
-          expect(request.url.path, '/users');
+          expect(request.url.path, '/users/assignable');
           expect(request.headers['Authorization'], 'Bearer test-session-token');
           return http.Response(
             jsonEncode([
@@ -729,7 +732,7 @@ void main() {
 
       final partners = await service.fetchDeliveryPartners();
       expect(partners.map((partner) => partner.id), ['driver-1']);
-      expect(requestedPaths, ['/users/assignable']);
+      expect(requestedPaths, ['/deliveries/partners', '/users/assignable']);
     },
   );
 
@@ -770,12 +773,9 @@ void main() {
     );
 
     final output = logs.join('\n');
-    expect(
-      output,
-      contains('GET https://api.asynk.in/warehouses?is_active=true'),
-    );
+    expect(output, contains('/warehouses'));
     expect(output, contains('-> 403'));
-    expect(output, contains('Bearer attached'));
+    expect(output, isNot(contains('Authorization:')));
     expect(output, isNot(contains('secret-token-for-test')));
     expect(output, isNot(contains('private-password-for-test')));
     expect(output, isNot(contains('private-login-response')));
@@ -803,14 +803,12 @@ void main() {
 
     expect(find.text('Customer *'), findsOneWidget);
     expect(
-      find.text(
-        "Warehouses: HTTP 403: You don't have permission to view inventory",
-      ),
+      find.text("Warehouses: You don't have permission to view inventory"),
       findsOneWidget,
     );
     expect(find.text('Retry warehouses'), findsOneWidget);
     expect(
-      find.text("HTTP 403: You don't have permission to view inventory"),
+      find.text("You don't have permission to view inventory"),
       findsOneWidget,
     );
     expect(provider.requestedIsActive, isTrue);
@@ -836,12 +834,12 @@ void main() {
     );
     expect(find.text('Rice 10kg'), findsOneWidget);
     await tester.scrollUntilVisible(
-      find.text('Retry'),
+      find.text('Retry').first,
       -200,
       scrollable: pageScroll,
     );
     provider.warehouseFails = false;
-    await tester.tap(find.text('Retry'));
+    await tester.tap(find.text('Retry').first);
     await tester.pumpAndSettle();
 
     expect(find.text('Some order details are unavailable'), findsNothing);
@@ -850,7 +848,7 @@ void main() {
     await tester.ensureVisible(warehouseField);
     await tester.tap(warehouseField);
     await tester.pumpAndSettle();
-    expect(tester.state<FormFieldState<String>>(warehouseField).value, isNull);
+    expect(tester.state<FormFieldState<String>>(warehouseField).value, 'main');
     expect(find.text('Old Warehouse'), findsNothing);
     await tester.tap(find.text('Main Warehouse (WH001)').last);
     await tester.pumpAndSettle();
@@ -1041,7 +1039,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Stock checked when order is created'), findsOneWidget);
+    expect(find.text('Availability: Checked on order'), findsOneWidget);
     await tester.tap(find.byType(FormField<CustomerModel>));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Riyal Retail Store').last);

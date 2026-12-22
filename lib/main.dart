@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -19,7 +18,13 @@ Future<void> main() async {
   // or glitchy on many Android devices with google_maps_flutter ^2.4.0+.
   final mapsImpl = GoogleMapsFlutterPlatform.instance;
   if (mapsImpl is GoogleMapsFlutterAndroid) {
-    unawaited(mapsImpl.initializeWithRenderer(AndroidMapRenderer.latest));
+    unawaited(() async {
+      try {
+        await mapsImpl.initializeWithRenderer(AndroidMapRenderer.latest);
+      } catch (_) {
+        if (kDebugMode) debugPrint('Maps renderer unavailable');
+      }
+    }());
   }
 
   // In release builds suppress stack-trace noise from the Flutter framework and
@@ -61,13 +66,11 @@ Future<void> main() async {
       !kIsWeb &&
       (defaultTargetPlatform == TargetPlatform.android ||
           defaultTargetPlatform == TargetPlatform.iOS);
-  if (isMobile) await Firebase.initializeApp();
   await ApiService.restorePersistedAuthState();
   final savedRole = AppRole.fromRaw(ApiService.savedRole);
-  if (savedRole == AppRole.admin || savedRole == AppRole.superAdmin) {
+  if (savedRole == AppRole.superAdmin) {
     await ApiService.clearLocalAuthState();
   }
-  if (isMobile) await PushNotificationService.instance.initialize();
   if (isMobile && (ApiService.accessToken ?? '').trim().isNotEmpty) {
     unawaited(PushNotificationService.instance.registerForSignedInUser());
   }

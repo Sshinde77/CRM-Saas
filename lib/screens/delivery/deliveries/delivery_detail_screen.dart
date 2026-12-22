@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+
 import '../../../widgets/app_skeleton.dart';
+
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -17,7 +19,12 @@ import '../../../widgets/delivery/delivery_top_bar.dart';
 class DeliveryDetailScreen extends StatefulWidget {
   final String deliveryId;
 
-  const DeliveryDetailScreen({super.key, required this.deliveryId});
+  final Future<XFile?> Function()? pickProof;
+  const DeliveryDetailScreen({
+    super.key,
+    required this.deliveryId,
+    this.pickProof,
+  });
 
   @override
   State<DeliveryDetailScreen> createState() => _DeliveryDetailScreenState();
@@ -89,7 +96,8 @@ class _DeliveryDetailScreenState extends State<DeliveryDetailScreen> {
   Future<void> _loadWhatsAppData(DeliveryDetail delivery) async {
     final orderNumber = delivery.orderNumber.trim();
     if (orderNumber.isEmpty) return;
-    if (delivery.status != 'delivered' && delivery.status != 'completed') return;
+    if (delivery.status != 'delivered' && delivery.status != 'completed')
+      return;
 
     final provider = ApiProviderScope.of(context);
     List<Map<String, dynamic>> historyPayments = [];
@@ -99,8 +107,8 @@ class _DeliveryDetailScreenState extends State<DeliveryDetailScreen> {
       final history = await provider.fetchOrderWhatsAppHistory(orderNumber);
       if (!mounted) return;
       final available = history['available'] == true;
-      final unavailableReason =
-          (history['unavailable_reason'] ?? '').toString();
+      final unavailableReason = (history['unavailable_reason'] ?? '')
+          .toString();
       final messages = history['messages'];
       final msgList = messages is List ? messages : <dynamic>[];
 
@@ -143,13 +151,16 @@ class _DeliveryDetailScreenState extends State<DeliveryDetailScreen> {
       final invoiceId = _readString(order, const ['invoice_id', 'invoiceId']);
       final rawPayments = order['payments'];
       final allPayments = rawPayments is List ? rawPayments : <dynamic>[];
-      final filtered = allPayments.where((p) {
-        if (p is! Map) return false;
-        final pOrderId = (p['order_id'] ?? '').toString().trim();
-        return pOrderId.isEmpty ||
-            pOrderId == orderId ||
-            pOrderId == orderNumber;
-      }).map((p) => Map<String, dynamic>.from(p as Map)).toList();
+      final filtered = allPayments
+          .where((p) {
+            if (p is! Map) return false;
+            final pOrderId = (p['order_id'] ?? '').toString().trim();
+            return pOrderId.isEmpty ||
+                pOrderId == orderId ||
+                pOrderId == orderNumber;
+          })
+          .map((p) => Map<String, dynamic>.from(p as Map))
+          .toList();
       if (!mounted) return;
       setState(() {
         if (invoiceId.isNotEmpty) _hasInvoice = true;
@@ -202,22 +213,19 @@ class _DeliveryDetailScreenState extends State<DeliveryDetailScreen> {
     if (delivery == null || _resendingPaymentIds.contains(paymentId)) return;
     setState(() => _resendingPaymentIds.add(paymentId));
     try {
-      final result = await ApiProviderScope.of(context).resendOrderReceipt(
-        orderId: delivery.orderNumber,
-        paymentId: paymentId,
-      );
+      final result = await ApiProviderScope.of(
+        context,
+      ).resendOrderReceipt(orderId: delivery.orderNumber, paymentId: paymentId);
       if (!mounted) return;
       final status = (result['status'] ?? '').toString().toLowerCase();
-      _showSnack(
-        switch (status) {
-          'sent' => 'Receipt sent on WhatsApp.',
-          'queued' => 'Receipt queued — it will be sent shortly.',
-          _ => result['error']?.toString().isNotEmpty == true
+      _showSnack(switch (status) {
+        'sent' => 'Receipt sent on WhatsApp.',
+        'queued' => 'Receipt queued — it will be sent shortly.',
+        _ =>
+          result['error']?.toString().isNotEmpty == true
               ? result['error'].toString()
               : 'Receipt was not sent.',
-        },
-        isError: status != 'sent' && status != 'queued',
-      );
+      }, isError: status != 'sent' && status != 'queued');
     } on ApiException catch (e) {
       if (mounted) _showSnack(e.message, isError: true);
     } catch (e) {
@@ -395,9 +403,31 @@ class _DeliveryDetailScreenState extends State<DeliveryDetailScreen> {
       );
       return;
     }
-    if (_deliveryConfirmation == null || _paymentConfirmation == null) {
+    final raw = _paidAmountController.text.trim();
+    final paidAmount = raw.isEmpty ? 0.0 : double.tryParse(raw);
+    if (paidAmount == null ||
+        !paidAmount.isFinite ||
+        paidAmount < 0 ||
+        (raw.isNotEmpty && !RegExp(r'^\d+(?:\.\d{1,2})?$').hasMatch(raw)) ||
+        (delivery.hasAmountDue &&
+            paidAmount > 0 &&
+            paidAmount > delivery.amountDue)) {
       _showSnack(
-        'Add delivery and payment confirmation images first.',
+        'Enter a valid payment within the outstanding balance.',
+        isError: true,
+      );
+      return;
+    }
+    if (!_deliveryQuantities.values.any((q) => q > 0)) {
+      _showSnack('Enter at least one delivered quantity.', isError: true);
+      return;
+    }
+    if (_deliveryConfirmation == null ||
+        (paidAmount > 0 && _paymentConfirmation == null)) {
+      _showSnack(
+        _deliveryConfirmation == null
+            ? 'Add delivery confirmation first.'
+            : 'Add proof of payment first.',
         isError: true,
       );
       return;
@@ -406,7 +436,7 @@ class _DeliveryDetailScreenState extends State<DeliveryDetailScreen> {
       title: 'Confirm Delivery',
       message: 'Confirm this delivery and update delivered item quantities?',
     );
-    if (ok != true) return;
+    if (ok != true || !mounted || _isActionBusy) return;
 
     setState(() => _isActionBusy = true);
     try {
@@ -414,18 +444,20 @@ class _DeliveryDetailScreenState extends State<DeliveryDetailScreen> {
         fileBytes: _deliveryConfirmation!,
         fileName: _deliveryConfirmationName ?? 'delivery-proof.jpg',
       );
-      final paymentProof = await provider.uploadGenericFile(
-        fileBytes: _paymentConfirmation!,
-        fileName: _paymentConfirmationName ?? 'payment-proof.jpg',
-      );
-      final paidAmount =
-          double.tryParse(_paidAmountController.text.trim()) ?? 0;
+      final paymentProof = paidAmount == 0
+          ? null
+          : await provider.uploadGenericFile(
+              fileBytes: _paymentConfirmation!,
+              fileName: _paymentConfirmationName ?? 'payment-proof.jpg',
+            );
+
       await _submitDeliveryAction(
         delivery,
         payload: {
           'pod_photo_file_ids': [deliveryProof.fileId],
           'delivery_proof_url': deliveryProof.url ?? deliveryProof.fileId,
-          'payment_proof_url': paymentProof.url ?? paymentProof.fileId,
+          if (paymentProof != null)
+            'payment_proof_url': paymentProof.url ?? paymentProof.fileId,
           'payment_amount': paidAmount,
           'payment_method': _paymentType,
           'items': [
@@ -449,7 +481,7 @@ class _DeliveryDetailScreenState extends State<DeliveryDetailScreen> {
             return 'Delivery confirmed. Payment was submitted but not recorded — contact support.';
           }
           if (collection != null) {
-            return 'Delivery confirmed. Payment ${_formatMoney(paidAmount)} recorded, awaiting approval.';
+            return 'Delivery confirmed. Payment ${_formatMoney(paidAmount)} collected. Check Completed for final confirmation.';
           }
           return 'Delivery confirmed.';
         },
@@ -485,11 +517,13 @@ class _DeliveryDetailScreenState extends State<DeliveryDetailScreen> {
   }
 
   Future<void> _pickConfirmation({required bool deliveryProof}) async {
-    final image = await showDeliveryImageSourcePicker(
-      context: context,
-      picker: _imagePicker,
-      title: 'Add confirmation image',
-    );
+    final image = widget.pickProof != null
+        ? await widget.pickProof!()
+        : await showDeliveryImageSourcePicker(
+            context: context,
+            picker: _imagePicker,
+            title: 'Add confirmation image',
+          );
     if (image == null) return;
     try {
       final bytes = await image.readAsBytes();
@@ -537,9 +571,26 @@ class _DeliveryDetailScreenState extends State<DeliveryDetailScreen> {
         context,
       ).confirmDelivery(deliveryId: delivery.id, payload: payload);
       if (!mounted) return;
-      await _refresh();
+      _paidAmountController.clear();
+      _deliveryConfirmation = null;
+      _paymentConfirmation = null;
+      _deliveryQuantities.clear();
+      try {
+        await _refresh();
+      } catch (_) {
+        if (mounted) {
+          _showSnack(
+            'Delivery saved. Reopen the delivery to check its new status before continuing.',
+          );
+          Navigator.of(context).pop(true);
+        }
+        return;
+      }
+      if (!mounted) return;
       _showSnack(
-        successMessageBuilder != null ? successMessageBuilder(result) : successMessage,
+        successMessageBuilder != null
+            ? successMessageBuilder(result)
+            : successMessage,
       );
     } catch (error) {
       if (delivery.status == 'in_transit' ||
@@ -1265,14 +1316,17 @@ class _Body extends StatelessWidget {
                         onSendReceipt: onSendReceipt,
                       ),
                     ],
-                    if (delivery.status == 'in_transit' &&
+                    if ((delivery.status == 'in_transit' ||
+                            delivery.status == 'partially_delivered') &&
                         delivery.internalStatus != 'loaded') ...[
                       const SizedBox(height: 14),
                       _PaymentConfirmationCard(
                         subtotal: preTaxSubtotal,
                         taxAmount: orderTaxAmount,
                         previousBalance: delivery.previousPendingBalance,
-                        amountDue: delivery.amountDue,
+                        amountDue: delivery.hasAmountDue
+                            ? delivery.amountDue
+                            : null,
                         itemCount: delivery.items.length,
                         deliveryDate: delivery.scheduledDate,
                         paymentType: paymentType,
@@ -1339,7 +1393,7 @@ class _PaymentConfirmationCard extends StatelessWidget {
   final double subtotal;
   final double taxAmount;
   final double previousBalance;
-  final double amountDue;
+  final double? amountDue;
   final int itemCount;
   final DateTime? deliveryDate;
   final String paymentType;
@@ -1354,7 +1408,7 @@ class _PaymentConfirmationCard extends StatelessWidget {
     required this.subtotal,
     this.taxAmount = 0,
     required this.previousBalance,
-    this.amountDue = 0,
+    this.amountDue,
     required this.itemCount,
     required this.deliveryDate,
     required this.paymentType,
@@ -1510,7 +1564,7 @@ class _PaymentConfirmationCard extends StatelessWidget {
             builder: (context, value, _) {
               final paid = double.tryParse(value.text.trim()) ?? 0;
               // Start from API amount_due so prior invoice payments are reflected.
-              final effectiveDue = amountDue > 0 ? amountDue : grandTotal;
+              final effectiveDue = amountDue ?? grandTotal;
               final balance = (effectiveDue - paid).clamp(0.0, double.infinity);
               return _BillingRow(
                 icon: Icons.account_balance_wallet_outlined,
@@ -1537,6 +1591,7 @@ class _PaymentConfirmationCard extends StatelessWidget {
                 width: 150,
                 height: 40,
                 child: DropdownButtonFormField<String>(
+                  isExpanded: true,
                   initialValue: paymentType,
                   decoration: InputDecoration(
                     contentPadding: const EdgeInsets.symmetric(horizontal: 10),
@@ -1777,7 +1832,8 @@ class _DeliveredBillingCard extends StatelessWidget {
               item.delivered);
     });
     final discountAmount = delivery.items.fold<double>(0, (total, item) {
-      return total + (item.unitPrice * item.discountPercent / 100 * item.delivered);
+      return total +
+          (item.unitPrice * item.discountPercent / 100 * item.delivered);
     });
     final orderTotal = baseAmount + taxAmount;
     final grandTotal = orderTotal + delivery.previousPendingBalance;
@@ -2266,7 +2322,12 @@ class _ConfirmationImageBox extends StatelessWidget {
       children: [
         Text(label, style: AppTextStyles.fieldLabel),
         const SizedBox(height: 8),
-        DeliveryImageUploadField(bytes: bytes, onTap: onTap, aspectRatio: 1.2),
+        DeliveryImageUploadField(
+          key: ValueKey(label),
+          bytes: bytes,
+          onTap: onTap,
+          aspectRatio: 1.2,
+        ),
       ],
     );
   }
@@ -2348,12 +2409,18 @@ class _WhatsAppDeliveryCard extends StatelessWidget {
               ),
               child: Row(
                 children: [
-                  const Icon(Icons.info_outline, size: 16, color: Color(0xFF856404)),
+                  const Icon(
+                    Icons.info_outline,
+                    size: 16,
+                    color: Color(0xFF856404),
+                  ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
                       unavailableReason,
-                      style: AppTextStyles.small.copyWith(color: const Color(0xFF664D03)),
+                      style: AppTextStyles.small.copyWith(
+                        color: const Color(0xFF664D03),
+                      ),
                     ),
                   ),
                 ],
@@ -2467,18 +2534,20 @@ class _WhatsAppReceiptTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final amount = double.tryParse(
+    final amount =
+        double.tryParse(
           (payment['amount'] ?? payment['paid_amount'] ?? 0).toString(),
         ) ??
         0;
-    final method = (payment['payment_mode'] ??
-            payment['payment_method'] ??
-            payment['paymentMethod'] ??
-            payment['method'] ??
-            payment['type'] ??
-            '')
-        .toString()
-        .trim();
+    final method =
+        (payment['payment_mode'] ??
+                payment['payment_method'] ??
+                payment['paymentMethod'] ??
+                payment['method'] ??
+                payment['type'] ??
+                '')
+            .toString()
+            .trim();
     return Row(
       children: [
         const Icon(
@@ -3080,8 +3149,8 @@ double _itemUnitPrice(DeliveryDetailItem item) {
   final divisor = item.delivered > 0
       ? item.delivered
       : item.planned > 0
-          ? item.planned
-          : 0;
+      ? item.planned
+      : 0;
   return divisor > 0 ? item.amount / divisor : 0;
 }
 

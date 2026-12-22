@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../constants/api_constants.dart';
 import '../constants/google_auth_config.dart';
 import '../models/api_response.dart';
+import '../models/field_work.dart';
 import '../models/admin_dashboard_model.dart';
 import '../models/customer_activity_models.dart';
 import '../models/customer_model.dart';
@@ -503,7 +504,7 @@ class ApiService {
       throw const ApiException(message: 'Missing access token.');
     }
 
-    final response = await _send(
+    final response = await _sendUncached(
       method: 'GET',
       endpoint: ApiEndpoints.authMe,
       requiresAuth: true,
@@ -526,7 +527,7 @@ class ApiService {
       throw const ApiException(message: 'Missing access token.');
     }
 
-    final response = await _send(
+    final response = await _sendUncached(
       method: 'GET',
       endpoint: ApiEndpoints.authMe,
       requiresAuth: true,
@@ -544,7 +545,7 @@ class ApiService {
       throw const ApiException(message: 'Missing access token.');
     }
 
-    final response = await _send(
+    final response = await _sendUncached(
       method: 'GET',
       endpoint: ApiEndpoints.authMe,
       requiresAuth: true,
@@ -742,6 +743,48 @@ class ApiService {
         .whereType<Map<String, dynamic>>()
         .map(PlanModel.fromJson)
         .toList();
+  }
+
+  Future<void> createWorkspaceRole(Map<String, dynamic> payload) async {
+    await _send(
+      method: 'POST',
+      endpoint: ApiEndpoints.rolesList,
+      requiresAuth: true,
+      body: payload,
+    );
+  }
+
+  Future<dynamic> adminRead(String path, Map<String, String> query) async {
+    if (!const {
+      '/attendance',
+      '/invoices',
+      '/deliveries',
+      '/expenses',
+      '/sales-returns',
+      '/roles',
+      '/dashboard/admin',
+      '/reports/sales',
+      '/reports/purchase',
+      '/reports/expense',
+      '/reports/customer-outstanding',
+      '/reports/supplier-outstanding',
+      '/reports/gst-summary',
+      '/reports/profit-loss',
+      '/reports/payment-collection',
+      '/reports/cash-collection',
+      '/reports/daily-transaction',
+      '/reports/sales-return',
+      '/reports/purchase-return',
+    }.contains(path)) {
+      throw ArgumentError('Unknown report');
+    }
+    final response = await _sendUncached(
+      method: 'GET',
+      endpoint: path,
+      requiresAuth: true,
+      queryParameters: query,
+    );
+    return jsonDecode(utf8.decode(response.bodyBytes));
   }
 
   Future<List<RoleModel>> fetchRoles() async {
@@ -972,7 +1015,7 @@ class ApiService {
     String? dateFrom,
     String? dateTo,
   }) async {
-    final response = await _send(
+    final response = await _sendUncached(
       method: 'GET',
       endpoint: ApiEndpoints.salesDashboard,
       requiresAuth: true,
@@ -1113,8 +1156,7 @@ class ApiService {
       ...?_cleanQuery({}),
       ...?pagination?.query,
     };
-    final response = await _send(
-      pagination: pagination,
+    final response = await _sendUncached(
       method: 'GET',
       endpoint: ApiEndpoints.deliveryCollections,
       requiresAuth: true,
@@ -1212,9 +1254,7 @@ class ApiService {
     );
   }
 
-  Future<Map<String, dynamic>> fetchOrderWhatsAppHistory(
-    String orderId,
-  ) async {
+  Future<Map<String, dynamic>> fetchOrderWhatsAppHistory(String orderId) async {
     final id = orderId.trim();
     if (id.isEmpty) {
       throw const ApiException(message: 'Missing order id.');
@@ -1248,7 +1288,10 @@ class ApiService {
       timeout: const Duration(seconds: 60),
     );
     if (response.statusCode != 200) {
-      final detail = _extractDetailText(response.body, 'The invoice PDF could not be loaded.');
+      final detail = _extractDetailText(
+        response.body,
+        'The invoice PDF could not be loaded.',
+      );
       throw ApiException(statusCode: response.statusCode, message: detail);
     }
     return response.bodyBytes;
@@ -1269,7 +1312,10 @@ class ApiService {
       timeout: const Duration(seconds: 60),
     );
     if (response.statusCode != 200) {
-      final detail = _extractDetailText(response.body, 'The receipt PDF could not be loaded.');
+      final detail = _extractDetailText(
+        response.body,
+        'The receipt PDF could not be loaded.',
+      );
       throw ApiException(statusCode: response.statusCode, message: detail);
     }
     return response.bodyBytes;
@@ -1281,9 +1327,12 @@ class ApiService {
       if (d is Map) {
         final detail = d['detail'];
         if (detail is String && detail.isNotEmpty) return detail;
-        if (detail is Map && detail['message'] is String) return detail['message'] as String;
+        if (detail is Map && detail['message'] is String)
+          return detail['message'] as String;
         if (detail is List) {
-          final msgs = detail.map((e) => e is Map ? '${e['msg']}' : '$e').where((s) => s.isNotEmpty);
+          final msgs = detail
+              .map((e) => e is Map ? '${e['msg']}' : '$e')
+              .where((s) => s.isNotEmpty);
           if (msgs.isNotEmpty) return msgs.join(', ');
         }
         final msg = d['message'];
@@ -1525,33 +1574,33 @@ class ApiService {
     String? assignedDeliveryPartnerId,
     String? search,
   }) async {
-    // The orders endpoint supports filters, but does not support the
-    // page/page_size parameters used by the other paginated endpoints.
-    // Fetch the documented list once and paginate it locally for the UI.
-    final allItems = await fetchOrders(
-      status: status,
-      fulfilmentStatus: fulfilmentStatus,
-      customerId: customerId,
-      assignedDeliveryPartnerId: assignedDeliveryPartnerId,
-      search: search,
-    );
-    final safeLimit = limit <= 0 ? 10 : limit;
-    final safePage = page <= 0 ? 1 : page;
-    final total = allItems.length;
-    final totalPages = total == 0 ? 1 : ((total + safeLimit - 1) ~/ safeLimit);
-    final start = (safePage - 1) * safeLimit;
-    final end = start + safeLimit > total ? total : start + safeLimit;
-    final items = start >= total
-        ? <Map<String, dynamic>>[]
-        : allItems.sublist(start, end);
-
-    return PaginatedResult<Map<String, dynamic>>(
-      items: items,
-      page: safePage,
-      pageSize: safeLimit,
-      total: total,
-      totalPages: totalPages,
-    );
+    final paging = ListPagination()
+      ..page = page < 1 ? 1 : page
+      ..pageSize = limit < 1 ? 10 : limit;
+    try {
+      final result = await fetchPaginatedRawList(
+        pagination: paging,
+        endpoint: ApiEndpoints.ordersList,
+        queryParameters: _cleanQuery({
+          'status': status,
+          'fulfilment_status': fulfilmentStatus,
+          'customer_id': customerId,
+          'assigned_delivery_partner_id': assignedDeliveryPartnerId,
+          'search': search,
+        }),
+        candidateKeys: const ['orders', 'data', 'items', 'results'],
+        fallbackMessage: 'Invalid orders response.',
+      );
+      return PaginatedResult<Map<String, dynamic>>(
+        items: result.items,
+        page: paging.page,
+        pageSize: paging.pageSize,
+        total: paging.total,
+        totalPages: paging.totalPages,
+      );
+    } finally {
+      paging.dispose();
+    }
   }
 
   Future<Map<String, dynamic>> fetchOrderById(String orderId) async {
@@ -1560,7 +1609,7 @@ class ApiService {
       throw const ApiException(message: 'Missing order id.');
     }
 
-    final response = await _send(
+    final response = await _sendUncached(
       method: 'GET',
       endpoint: ApiEndpoints.ordersDetail(id),
       requiresAuth: true,
@@ -1681,7 +1730,7 @@ class ApiService {
 
     http.Response response;
     try {
-      response = await _send(
+      response = await _sendUncached(
         method: 'GET',
         endpoint: ApiEndpoints.vehicleStockCurrent(id),
         requiresAuth: true,
@@ -1693,8 +1742,18 @@ class ApiService {
       rethrow;
     }
     final decoded = _tryDecodeBody(response.body.trim());
-    if (decoded == null) return null;
+    if (decoded == null) {
+      if (response.statusCode == 204 || response.body.trim() == 'null')
+        return null;
+      throw const ApiException(
+        message: 'Could not verify current vehicle stock.',
+      );
+    }
     if (decoded is Map<String, dynamic>) {
+      if (decoded.containsKey('data') &&
+          decoded['data'] == null &&
+          decoded.length == 1)
+        return null;
       final data = decoded['data'];
       if (data is Map<String, dynamic>) return data;
       final session = decoded['session'];
@@ -1943,12 +2002,11 @@ class ApiService {
     ListPagination? pagination,
   }) async {
     final paginationKey = pagination?.requestKey;
-    final response = await _send(
-      pagination: pagination,
+    final response = await _sendUncached(
       method: 'GET',
       endpoint: ApiEndpoints.attendanceMe,
       requiresAuth: true,
-      queryParameters: const {'page': '1', 'page_size': '100'},
+      queryParameters: {'page': '1', 'page_size': '100', ...?pagination?.query},
     );
     final decoded = _tryDecodeBody(response.body.trim());
     if (decoded is List) {
@@ -2294,6 +2352,37 @@ class ApiService {
     );
   }
 
+  Future<List<FieldRow>> fieldActivity({required bool visits}) => readActivity(
+    visits,
+    (query) async {
+      final response = await _sendUncached(
+        method: 'GET',
+        endpoint: visits ? ApiEndpoints.visitsList : ApiEndpoints.followUpsList,
+        requiresAuth: true,
+        queryParameters: query,
+      );
+      return jsonDecode(utf8.decode(response.bodyBytes));
+    },
+  );
+
+  Future<void> completeFieldActivity(
+    bool visit,
+    String id,
+    String feedback,
+  ) async {
+    final key = safeWorkId(id);
+    await _send(
+      method: visit ? 'PATCH' : 'POST',
+      requiresAuth: true,
+      endpoint: visit
+          ? '${ApiEndpoints.visitsList}/$key'
+          : '${ApiEndpoints.followUpsList}/$key/complete',
+      body: visit
+          ? {'status': 'completed', 'outcome': feedback}
+          : {'outcome_notes': feedback},
+    );
+  }
+
   Future<Map<String, dynamic>> createVisit({
     required Map<String, dynamic> request,
   }) async {
@@ -2624,7 +2713,7 @@ class ApiService {
       throw const ApiException(message: 'Missing customer id.');
     }
 
-    final response = await _send(
+    final response = await _sendUncached(
       method: 'GET',
       endpoint: ApiEndpoints.customersDetail(id),
       requiresAuth: true,
@@ -2913,17 +3002,75 @@ class ApiService {
   }
 
   Future<List<AppUser>> fetchDeliveryPartners() async {
-    final rawPartners = await fetchRawList(
-      endpoint: ApiEndpoints.deliveriesPartners,
-      candidateKeys: const ['partners', 'users', 'data', 'items', 'results'],
-      fallbackMessage: 'Invalid delivery partners response.',
-    );
-    return rawPartners
-        .map(AppUser.fromJson)
-        .where(
-          (user) => user.id.trim().isNotEmpty && user.name.trim().isNotEmpty,
-        )
-        .toList();
+    Future<List<AppUser>> load(
+      String endpoint, {
+      bool dedicated = false,
+    }) async {
+      final rows = <Map<String, dynamic>>[];
+      final pages = ListPagination()..pageSize = 100;
+      try {
+        while (true) {
+          final current = pages.page;
+          final batch = await fetchRawList(
+            pagination: pages,
+            endpoint: endpoint,
+            candidateKeys: const [
+              'partners',
+              'users',
+              'staff',
+              'data',
+              'items',
+              'results',
+            ],
+            fallbackMessage: 'Invalid delivery partners response.',
+          );
+          if (current != pages.page ||
+              (batch.isEmpty && rows.length < pages.total)) {
+            throw const ApiException(
+              message: 'Incomplete delivery partner directory.',
+            );
+          }
+          rows.addAll(batch);
+          if (current >= pages.totalPages) break;
+          if (current >= 100)
+            throw const ApiException(
+              message: 'Delivery partner directory too large.',
+            );
+          pages.page++;
+        }
+      } finally {
+        pages.dispose();
+      }
+      final ids = <String>{};
+      return rows.map(AppUser.fromJson).where((user) {
+        final active =
+            user.isActive != false &&
+            !{
+              'inactive',
+              'disabled',
+              'suspended',
+              'deleted',
+              'blocked',
+            }.contains(user.status?.trim().toLowerCase());
+        final driver = [user.role, user.systemRole, user.roleDetail?.name].any(
+          (v) =>
+              v?.trim().toLowerCase().replaceAll(' ', '_') ==
+              'delivery_partner',
+        );
+        return active &&
+            (dedicated || driver) &&
+            user.id.trim().isNotEmpty &&
+            user.name.trim().isNotEmpty &&
+            ids.add(user.id);
+      }).toList();
+    }
+
+    try {
+      return await load(ApiEndpoints.deliveriesPartners, dedicated: true);
+    } on ApiException catch (error) {
+      if (![403, 404, 405].contains(error.statusCode)) rethrow;
+      return load(ApiEndpoints.usersAssignable);
+    }
   }
 
   Future<Map<String, dynamic>> pickDelivery({
@@ -3667,6 +3814,16 @@ class ApiService {
   }) async {
     queryParameters = {...?queryParameters, ...?pagination?.query};
     final normalizedMethod = method.toUpperCase();
+    if (normalizedMethod == 'GET' && endpoint == ApiEndpoints.deliveriesList) {
+      return _sendUncached(
+        method: method,
+        endpoint: endpoint,
+        requiresAuth: requiresAuth,
+        queryParameters: queryParameters,
+        timeout: timeout,
+        retryOnTimeout: retryOnTimeout,
+      );
+    }
     if (normalizedMethod != 'GET') {
       final response = await _sendUncached(
         method: normalizedMethod,
@@ -3901,6 +4058,15 @@ class ApiService {
       'customer-payments',
     };
     final domains = <String>{segment};
+    if ({'visits', 'follow-ups', 'orders', 'deliveries'}.contains(segment)) {
+      domains.addAll([
+        'dashboard',
+        'customers',
+        'orders',
+        'deliveries',
+        'leads',
+      ]);
+    }
     if (dashboardRelated.contains(segment)) domains.add('dashboard');
 
     _cacheGeneration++;
@@ -4223,15 +4389,8 @@ class ApiService {
     String? body,
   }) {
     if (!kDebugMode) return;
-    final safeUri = _safeUriForLog(uri);
     debugPrint(
-      '[API REQUEST] $method $safeUri\n'
-      '  query: ${uri.queryParameters}\n'
-      '  body: ${_logPayload(body)}\n'
-      '  attempt: $attempt | timeout: ${timeout.inSeconds}s',
-    );
-    debugPrint(
-      '[API AUTH] ${headers.containsKey(ApiConstants.authorizationHeader) ? 'Bearer attached' : 'none'}',
+      '[API REQUEST] $method ${_safeUriForLog(uri)} (attempt $attempt)',
     );
   }
 
@@ -4246,13 +4405,7 @@ class ApiService {
   }) {
     if (!kDebugMode) return;
     debugPrint(
-      '[API REQUEST] $method ${_safeUriForLog(uri)}\n'
-      '  multipart file: ${fileName ?? '<unknown>'}\n'
-      '  fields: ${fields ?? const <String, String>{}}\n'
-      '  attempt: $attempt | timeout: ${timeout.inSeconds}s',
-    );
-    debugPrint(
-      '[API AUTH] ${headers.containsKey(ApiConstants.authorizationHeader) ? 'Bearer attached' : 'none'}',
+      '[API REQUEST] $method ${_safeUriForLog(uri)} (attempt $attempt)',
     );
   }
 
@@ -4265,40 +4418,8 @@ class ApiService {
   }) {
     if (!kDebugMode) return;
     debugPrint(
-      '[API RESPONSE] $method ${_safeUriForLog(uri)} -> $statusCode\n'
-      '  attempt: $attempt\n'
-      '  data: ${_logPayload(body)}',
+      '[API RESPONSE] $method ${_safeUriForLog(uri)} -> $statusCode (attempt $attempt)',
     );
-  }
-
-  String _logPayload(String? payload) {
-    if (payload == null || payload.trim().isEmpty) return '<empty>';
-    try {
-      final decoded = jsonDecode(payload);
-      return const JsonEncoder.withIndent(
-        '  ',
-      ).convert(_redactLogValue(decoded));
-    } catch (_) {
-      return payload;
-    }
-  }
-
-  dynamic _redactLogValue(dynamic value) {
-    if (value is Map) {
-      return value.map((key, item) {
-        final name = key.toString().toLowerCase();
-        final sensitive =
-            name == 'password' ||
-            name == 'access_token' ||
-            name == 'refresh_token' ||
-            name == 'authorization' ||
-            name == 'api_key' ||
-            name == 'secret';
-        return MapEntry(key, sensitive ? '<redacted>' : _redactLogValue(item));
-      });
-    }
-    if (value is List) return value.map(_redactLogValue).toList();
-    return value;
   }
 
   void _logTransportError({
@@ -4317,17 +4438,11 @@ class ApiService {
   }
 
   String _safeUriForLog(Uri uri) {
-    final query = uri.queryParameters.map((key, value) {
-      final sensitive = RegExp(
-        r'token|password|secret|key|session|auth|cookie|credential|jwt',
-        caseSensitive: false,
-      ).hasMatch(key);
-      return MapEntry(key, sensitive ? '[redacted]' : value);
-    });
-    return uri
-        .replace(userInfo: '', queryParameters: query.isEmpty ? null : query)
-        .removeFragment()
-        .toString();
+    return Uri(
+      scheme: uri.scheme,
+      host: uri.host,
+      path: '/${uri.pathSegments.firstOrNull ?? ""}',
+    ).toString();
   }
 
   String? _extractErrorCode(String body) {

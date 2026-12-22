@@ -1,3 +1,4 @@
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'dart:convert';
 
 import 'package:crm_saas/providers/api_provider.dart';
@@ -12,6 +13,7 @@ void main() {
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
     ApiService.clearAccessToken();
   });
   tearDown(ApiService.clearAccessToken);
@@ -42,8 +44,16 @@ void main() {
       expect(session.refreshToken, 'crm-refresh');
       expect(ApiService.accessToken, 'crm-session');
       final prefs = await SharedPreferences.getInstance();
-      expect(prefs.getString('auth.access_token'), 'crm-session');
-      expect(prefs.getString('auth.refresh_token'), 'crm-refresh');
+      expect(prefs.getString('auth.access_token'), isNull);
+      expect(
+        await const FlutterSecureStorage().read(key: 'auth.access_token'),
+        'crm-session',
+      );
+      expect(prefs.getString('auth.refresh_token'), isNull);
+      expect(
+        await const FlutterSecureStorage().read(key: 'auth.refresh_token'),
+        'crm-refresh',
+      );
       ApiService.clearAccessToken();
       expect(await ApiService.restorePersistedAuthState(), isTrue);
       expect(ApiService.accessToken, 'crm-session');

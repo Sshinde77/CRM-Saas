@@ -1,5 +1,7 @@
-﻿import '../../../models/list_pagination.dart';
+import '../../../models/list_pagination.dart';
+import '../../../models/field_work.dart';
 import '../../../widgets/list_pagination_bar.dart';
+
 import 'package:flutter/material.dart';
 
 import '../../../core/theme/app_text_styles.dart';
@@ -38,27 +40,70 @@ class _SalesManagerVisitsScreenState extends State<SalesManagerVisitsScreen> {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   List<CustomerModel> _customers = const [];
 
-  final List<_VisitEntry> _visits = [
-    const _VisitEntry(
-      customer: 'Rajesh Kumar',
-      inTime: '2024-07-17 10:30 AM',
-      outTime: '2024-07-17 11:15 AM',
-      notes: 'Discussed new product range, placed order for 100 units',
-      status: 'Completed',
-    ),
-    const _VisitEntry(
-      customer: 'Priya Desai',
-      inTime: '2024-07-16 02:00 PM',
-      outTime: '2024-07-16 02:45 PM',
-      notes: 'Follow-up on previous order, collected payment',
-      status: 'Completed',
-    ),
-  ];
+  final List<_VisitEntry> _visits = [];
+  int _request = 0;
+  bool _loadingActivity = true;
+  bool _failed = false;
+  Future<void> _reloadActivity() async {
+    if (!mounted) return;
+    final seq = ++_request;
+    setState(() {
+      _loadingActivity = true;
+      _failed = false;
+    });
+    try {
+      final rows = await ApiProviderScope.read(context).service
+          .fieldActivity(visits: true);
+      if (!mounted || seq != _request) return;
+      final items = [
+        for (final r in rows)
+          if (![
+            'cancelled',
+            'canceled',
+            'voided',
+          ].contains(fieldText(r, ['status']).toLowerCase()))
+            _VisitEntry(
+              id: workId(r, true),
+              customer: fieldName(r),
+              inTime: fieldText(r, [
+                'check_in_time',
+                'visit_date',
+                'created_at',
+                'date',
+              ]),
+              outTime: fieldText(r, ['check_out_time', 'completed_at']),
+              notes: [
+                for (final k in ['purpose', 'notes', 'outcome'])
+                  if (fieldText(r, [k]) != '—') fieldText(r, [k]),
+              ].join('\n'),
+              status: fieldDone(r) ? 'Completed' : 'In Progress',
+            ),
+      ];
+      setState(() {
+        _visits
+          ..clear()
+          ..addAll(items);
+      });
+    } catch (_) {
+      if (mounted && seq == _request)
+        setState(() {
+          _failed = true;
+        });
+    } finally {
+      if (mounted && seq == _request)
+        setState(() {
+          _loadingActivity = false;
+        });
+    }
+  }
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _loadCustomers());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _reloadActivity();
+      _loadCustomers();
+    });
   }
 
   Future<void> _loadCustomers() async {
@@ -79,29 +124,7 @@ class _SalesManagerVisitsScreenState extends State<SalesManagerVisitsScreen> {
       MaterialPageRoute(builder: (_) => const CreateVisitPage()),
     );
     if (result == null || !mounted) return;
-    setState(() {
-      _visits.insert(
-        0,
-        _VisitEntry(
-          customer: result.leadName,
-          inTime: _formatVisitTime(DateTime.now()),
-          outTime: '—',
-          notes: [
-            'Type: ${result.visitType[0].toUpperCase()}${result.visitType.substring(1)}',
-            'Purpose: ${result.purpose}',
-            if (result.notes.isNotEmpty) 'Notes: ${result.notes}',
-            if (result.outcome.isNotEmpty) 'Outcome: ${result.outcome}',
-          ].join('\n'),
-          status: 'In Progress',
-        ),
-      );
-    });
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('Visit logged for ${result.leadName}.'),
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
+    await _reloadActivity();
   }
 
   @override
@@ -196,6 +219,32 @@ class _SalesManagerVisitsScreenState extends State<SalesManagerVisitsScreen> {
     _showSnack(action);
   }
 
+  bool _finishing = false;
+  Future<bool> _finish(String id, String feedback) async {
+    if (_finishing) return false;
+    _finishing = true;
+    try {
+      if (id.isEmpty) throw const FormatException();
+      await ApiProviderScope.read(context).service
+          .completeFieldActivity(true, id, feedback);
+      return true;
+    } catch (_) {
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              id.isEmpty
+                  ? 'Open the saved record from the activity list to complete it.'
+                  : 'Completion not confirmed. Refresh before retrying.',
+            ),
+          ),
+        );
+      return false;
+    } finally {
+      _finishing = false;
+    }
+  }
+
   Future<void> _closeVisit(int index) async {
     if (index < 0 || index >= _visits.length) return;
     final visit = _visits[index];
@@ -205,13 +254,9 @@ class _SalesManagerVisitsScreenState extends State<SalesManagerVisitsScreen> {
       subjectLabel: visit.customer,
     );
     if (!mounted || feedback == null) return;
-    setState(() {
-      _visits[index] = visit.copyWith(
-        outTime: _formatVisitTime(DateTime.now()),
-        notes: '${visit.notes}\n\nClosing feedback: $feedback',
-        status: 'Completed',
-      );
-    });
+    if (!await _finish(visit.id, feedback) || !mounted) return;
+    await _reloadActivity();
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
         content: Text('Visit closed successfully.'),
@@ -224,18 +269,12 @@ class _SalesManagerVisitsScreenState extends State<SalesManagerVisitsScreen> {
     if (index < 0 || index >= _visits.length) return;
     final updated = await Navigator.of(context).push<dynamic>(
       MaterialPageRoute(
-        builder: (_) => VisitDetailScreen(
-          customer: _visits[index].customer,
-          inTime: _visits[index].inTime,
-          outTime: _visits[index].outTime,
-          notes: _visits[index].notes,
-          status: _visits[index].status,
-        ),
+        builder: (_) => _VisitDetailPage(record: _visits[index]),
       ),
     );
     if (!mounted || updated == null) return;
     if (updated.status == 'Completed') {
-      setState(() => _visits[index] = updated);
+      await _reloadActivity();
     }
   }
 
@@ -257,6 +296,24 @@ class _SalesManagerVisitsScreenState extends State<SalesManagerVisitsScreen> {
         child: Column(
           children: [
             const SalesManagerTopBar(title: 'Visits'),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    _failed
+                        ? 'Visits unavailable. Refresh to retry.'
+                        : _loadingActivity
+                        ? 'Loading visits…'
+                        : 'Visit history',
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Refresh visits',
+                  onPressed: _loadingActivity ? null : _reloadActivity,
+                  icon: const Icon(Icons.refresh),
+                ),
+              ],
+            ),
             Expanded(
               child: SingleChildScrollView(
                 physics: const AlwaysScrollableScrollPhysics(),
@@ -579,23 +636,54 @@ class _CreateVisitPageState extends State<CreateVisitPage> {
     super.dispose();
   }
 
-  void _save() {
+  bool _saving = false;
+  Future<void> _save() async {
+    if (_saving) return;
     final purpose = _purposeController.text.trim();
     if (_selectedParty == null || purpose.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
-            'Please select a Lead, Customer, or Supplier and enter the visit purpose.',
+            'Please select a Lead or Customer and enter the visit purpose.',
           ),
           behavior: SnackBarBehavior.floating,
         ),
       );
       return;
     }
+    final party = _selectedParty!;
+    final type = _visitType;
+    setState(() => _saving = true);
+    try {
+      await ApiProviderScope.read(context).createVisit(
+        request: visitRequest(
+          type,
+          party.id,
+          purpose,
+          _notesController.text,
+          _outcomeController.text,
+        ),
+      );
+    } catch (_) {
+      if (mounted) {
+        setState(() => _saving = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Visit not confirmed. Check visit history before retrying.',
+            ),
+          ),
+        );
+      }
+      return;
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('Visit saved.')));
     Navigator.of(context).pop(
       _LogVisitResult(
-        leadName: _selectedParty!.name,
-        visitType: _visitType,
+        leadName: party.name,
+        visitType: type,
         purpose: purpose,
         notes: _notesController.text.trim(),
         outcome: _outcomeController.text.trim(),
@@ -661,10 +749,6 @@ class _CreateVisitPageState extends State<CreateVisitPage> {
                             DropdownMenuItem(
                               value: 'customer',
                               child: Text('Customer'),
-                            ),
-                            DropdownMenuItem(
-                              value: 'supplier',
-                              child: Text('Supplier'),
                             ),
                           ],
                           onChanged: (value) {
@@ -751,7 +835,7 @@ class _CreateVisitPageState extends State<CreateVisitPage> {
               Expanded(
                 flex: 2,
                 child: FilledButton.icon(
-                  onPressed: _save,
+                  onPressed: _saving ? null : _save,
                   icon: const Icon(Icons.location_on_rounded, size: 20),
                   label: const Text(
                     'Log Visit',
@@ -1553,7 +1637,9 @@ class _VisitEntry {
   final String notes;
   final String status;
 
+  final String id;
   const _VisitEntry({
+    this.id = '',
     required this.customer,
     required this.inTime,
     required this.outTime,
@@ -1563,6 +1649,7 @@ class _VisitEntry {
 
   _VisitEntry copyWith({String? outTime, String? notes, String? status}) {
     return _VisitEntry(
+      id: id,
       customer: customer,
       inTime: inTime,
       outTime: outTime ?? this.outTime,
@@ -1618,6 +1705,32 @@ class _VisitDetailPageState extends State<_VisitDetailPage> {
     _record = widget.record;
   }
 
+  bool _finishing = false;
+  Future<bool> _finish(String id, String feedback) async {
+    if (_finishing) return false;
+    _finishing = true;
+    try {
+      if (id.isEmpty) throw const FormatException();
+      await ApiProviderScope.read(context).service
+          .completeFieldActivity(true, id, feedback);
+      return true;
+    } catch (_) {
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              id.isEmpty
+                  ? 'Open the saved record from the activity list to complete it.'
+                  : 'Completion not confirmed. Refresh before retrying.',
+            ),
+          ),
+        );
+      return false;
+    } finally {
+      _finishing = false;
+    }
+  }
+
   Future<void> _closeVisit() async {
     final feedback = await showCompletionFeedbackSheet(
       context: context,
@@ -1625,6 +1738,7 @@ class _VisitDetailPageState extends State<_VisitDetailPage> {
       subjectLabel: _record.customer,
     );
     if (!mounted || feedback == null) return;
+    if (!await _finish(_record.id, feedback) || !mounted) return;
     setState(() {
       _record = _record.copyWith(
         outTime: _formatVisitTime(DateTime.now()),
@@ -1642,9 +1756,8 @@ class _VisitDetailPageState extends State<_VisitDetailPage> {
   @override
   Widget build(BuildContext context) => MediaQuery(
     data: MediaQuery.of(context).copyWith(
-      textScaler: MediaQuery.textScalerOf(
-        context,
-      ).clamp(minScaleFactor: 0.9, maxScaleFactor: 1.2),
+      textScaler: MediaQuery.textScalerOf(context)
+          .clamp(minScaleFactor: 0.9, maxScaleFactor: 1.2),
     ),
     child: PopScope(
       canPop: false,

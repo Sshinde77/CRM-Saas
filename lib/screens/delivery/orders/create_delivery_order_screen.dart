@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+
+import '../../../models/field_work.dart';
 import '../../../widgets/app_skeleton.dart';
 
 import '../../../constants/app_colors.dart';
@@ -624,7 +626,7 @@ class _CreateDeliveryOrderScreenState extends State<CreateDeliveryOrderScreen> {
       );
       if (widget.onCreated != null) {
         widget.onCreated!.call();
-      } else if (mounted) {
+      } else if (mounted && Navigator.of(context).canPop()) {
         Navigator.of(context).pop(true);
       }
     }
@@ -917,7 +919,9 @@ class _CreateDeliveryOrderScreenState extends State<CreateDeliveryOrderScreen> {
                                     DropdownButtonFormField<String>(
                                       key: ObjectKey(_warehouses),
                                       isExpanded: true,
-                                      initialValue: _selectedWarehouseId,
+                                      initialValue: _warehouses.isEmpty
+                                          ? null
+                                          : _selectedWarehouseId,
                                       decoration:
                                           _decoration(
                                             !_loaded.contains('Warehouses') &&
@@ -935,14 +939,15 @@ class _CreateDeliveryOrderScreenState extends State<CreateDeliveryOrderScreen> {
                                                 _loadErrors['Warehouses'],
                                           ),
                                       items: [
-                                        const DropdownMenuItem(
-                                          value: _allWarehousesId,
-                                          child: Text(
-                                            'All warehouses',
-                                            style: AppTextStyles.inputHint,
-                                            overflow: TextOverflow.ellipsis,
+                                        if (_warehouses.isNotEmpty)
+                                          const DropdownMenuItem(
+                                            value: _allWarehousesId,
+                                            child: Text(
+                                              'All warehouses',
+                                              style: AppTextStyles.inputHint,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
                                           ),
-                                        ),
                                         ..._warehouses.map(
                                           (w) => DropdownMenuItem(
                                             value: _text(w, [
@@ -1982,7 +1987,7 @@ class _SalesOrderPreviewPageState extends State<_SalesOrderPreviewPage> {
   }
 
   Future<void> _createOrder() async {
-    if (_items.isEmpty || _submitting) return;
+    if (_items.isEmpty || _submitting || _createdOrderId == '') return;
     final paid = _paid;
     if (_createdOrderId == null &&
         (paid == null || !paid.isFinite || paid < 0 || paid > _grandTotal)) {
@@ -2001,6 +2006,7 @@ class _SalesOrderPreviewPageState extends State<_SalesOrderPreviewPage> {
     try {
       final api = ApiProviderScope.of(context);
       String? requestOrderId;
+      bool assignmentConfirmed = false;
       if (_createdOrderId == null) {
         final paymentType = _apiPaymentType;
         final deliveryAddress = _deliveryAddress;
@@ -2053,6 +2059,10 @@ class _SalesOrderPreviewPageState extends State<_SalesOrderPreviewPage> {
         requestOrderId = _orderId(response);
         if (widget.deliveryPartner != null) {
           _createdOrderId = requestOrderId;
+          assignmentConfirmed = alreadyAssigned(
+            response,
+            widget.deliveryPartner!.id.toString(),
+          );
           if (_createdOrderId!.isEmpty) {
             throw const ApiException(
               message: 'The server did not return an order ID.',
@@ -2066,10 +2076,18 @@ class _SalesOrderPreviewPageState extends State<_SalesOrderPreviewPage> {
         widget.onOrderCreated();
       }
       if (widget.deliveryPartner != null) {
-        await api.assignOrderDeliveryPartner(
-          orderId: _createdOrderId!,
-          deliveryPartnerId: widget.deliveryPartner!.id,
-        );
+        if (requestOrderId == null) {
+          final current = await api.fetchOrderById(_createdOrderId!);
+          assignmentConfirmed = alreadyAssigned(
+            current,
+            widget.deliveryPartner!.id.toString(),
+          );
+        }
+        if (!assignmentConfirmed)
+          await api.assignOrderDeliveryPartner(
+            orderId: _createdOrderId!,
+            deliveryPartnerId: widget.deliveryPartner!.id,
+          );
         await _cancelCreatedOrderIfNeeded(api, _createdOrderId);
         if (_cancelRequested) return;
       }

@@ -70,13 +70,8 @@ android {
 
     buildTypes {
         release {
-            // Use release signing when keystore.properties is present; fall back
-            // to debug signing only during local development without a keystore.
-            signingConfig = if (keystoreProperties.getProperty("storeFile") != null) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
-            }
+            // No debug-key fallback. Release signing requires the owner's keystore.
+            signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(

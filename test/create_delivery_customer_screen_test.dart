@@ -32,7 +32,7 @@ void main() {
     );
 
     Future<void> useVoice() async {
-      final startButton = find.widgetWithText(FilledButton, 'Start');
+      final startButton = find.text('Voice');
       await tester.ensureVisible(startButton);
       await tester.tap(startButton);
       await tester.pumpAndSettle();
@@ -48,17 +48,17 @@ void main() {
     expect(controllerAt(0).text, 'Riyal Retail Store');
     expect(controllerAt(1).text, 'Ramesh Kumar');
     expect(controllerAt(2).text, '9876543210');
-    expect(controllerAt(4).text, '23 5th Cross');
-    expect(controllerAt(5).text, 'Bengaluru');
-    expect(controllerAt(6).text, '560034');
+    expect(controllerAt(5).text, '23 5th Cross');
+    expect(controllerAt(6).text, 'Bengaluru');
+    expect(controllerAt(7).text, '560034');
 
     await useVoice();
     expect(controllerAt(0).text, 'Riyal Retail Store');
     expect(controllerAt(1).text, 'Ramesh Kumar');
     expect(controllerAt(2).text, '9876543210');
-    expect(controllerAt(4).text, '23 5th Cross');
-    expect(controllerAt(5).text, 'Mysuru');
-    expect(controllerAt(6).text, '560034');
+    expect(controllerAt(5).text, '23 5th Cross');
+    expect(controllerAt(6).text, 'Mysuru');
+    expect(controllerAt(7).text, '560034');
     expect(
       find.text(
         'We updated 1 field from what you said. Please review before submitting.',
@@ -74,7 +74,7 @@ void main() {
     await tester.pumpWidget(
       const MaterialApp(home: CreateDeliveryCustomerScreen()),
     );
-    final locationField = find.byType(TextFormField).last;
+    final locationField = find.byType(TextFormField).at(4);
     await tester.ensureVisible(locationField);
     await tester.tap(find.byTooltip('Pick on Google Maps'));
     await tester.pumpAndSettle();
@@ -111,7 +111,7 @@ void main() {
     reopenedMap.onTap?.call(const google_maps.LatLng(13.0001, 77.7001));
     await tester.pump(const Duration(milliseconds: 350));
     await tester.pumpAndSettle();
-    await tester.pageBack();
+    await tester.tap(find.byIcon(Icons.arrow_back_rounded).first);
     await tester.pumpAndSettle();
     expect(
       tester.widget<TextFormField>(locationField).controller!.text,
@@ -156,10 +156,10 @@ void main() {
       'Ramesh Kumar',
       '9876543210',
       '',
+      '12.9352, 77.6245',
       '23, 5th Cross',
       'Bengaluru',
       '560034',
-      '12.9352, 77.6245',
     ];
     for (var i = 0; i < values.length; i++) {
       final field = find.byType(TextFormField).at(i);

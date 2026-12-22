@@ -1,9 +1,12 @@
 import '../../../models/list_pagination.dart';
 import '../../../widgets/list_pagination_bar.dart';
+
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+
 import '../../../widgets/app_skeleton.dart';
+
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../constants/app_colors.dart';
@@ -21,8 +24,13 @@ import '../../../widgets/delivery/delivery_top_bar.dart';
 import '../../../widgets/sales_manager/sales_manager_shared_shell.dart';
 
 class AssignedDeliveriesScreen extends StatefulWidget {
+  final bool active;
   final bool insideShell;
-  const AssignedDeliveriesScreen({super.key, this.insideShell = false});
+  const AssignedDeliveriesScreen({
+    super.key,
+    this.active = true,
+    this.insideShell = false,
+  });
 
   @override
   State<AssignedDeliveriesScreen> createState() =>
@@ -30,6 +38,21 @@ class AssignedDeliveriesScreen extends StatefulWidget {
 }
 
 class _AssignedDeliveriesScreenState extends State<AssignedDeliveriesScreen> {
+  @override
+  void didUpdateWidget(covariant AssignedDeliveriesScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active && !oldWidget.active) {
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!mounted || !widget.active) return;
+        try {
+          if (!_isLoading) await _loadDeliveries();
+        } catch (_) {
+          /* The screen presents the request error. */
+        }
+      });
+    }
+  }
+
   final _pagination = ListPagination();
   final _tabPaginations = <String, ListPagination>{};
   int _listRequest = 0;
@@ -99,16 +122,24 @@ class _AssignedDeliveriesScreenState extends State<AssignedDeliveriesScreen> {
       // Backend caps page_size at 100; fetch all pages to get every delivery.
       final fetchPagination = ListPagination()..pageSize = 100;
       final allRows = <Map<String, dynamic>>[];
-      do {
-        final rows = await provider.fetchDeliveryPartnerDeliveries(
-          pagination: fetchPagination,
-          deliveryPartnerId: deliveryPartnerId,
-        );
-        allRows.addAll(rows);
-        fetchPagination.page += 1;
-      } while (allRows.length < fetchPagination.total &&
-          fetchPagination.total > 0);
-      fetchPagination.dispose();
+      try {
+        do {
+          final rows = await provider.fetchDeliveryPartnerDeliveries(
+            pagination: fetchPagination,
+            deliveryPartnerId: deliveryPartnerId,
+          );
+          if (!mounted || listRequest != _listRequest) return;
+          if (rows.isEmpty && allRows.length < fetchPagination.total)
+            throw const _DeliveryListException(
+              'Incomplete deliveries. Refresh the list.',
+            );
+          allRows.addAll(rows);
+          fetchPagination.page += 1;
+        } while (allRows.length < fetchPagination.total &&
+            fetchPagination.total > 0);
+      } finally {
+        fetchPagination.dispose();
+      }
 
       final rows = allRows;
       var deliveries = rows.map(_AssignedDelivery.fromJson).toList();
@@ -340,17 +371,22 @@ class _AssignedDeliveriesScreenState extends State<AssignedDeliveriesScreen> {
       perform: (provider) async {
         final confirmed = await _confirmAction(
           'Load Vehicle',
-          'Confirm that the planned goods are on the vehicle. This will load stock out of the warehouse and start the delivery.',
+          'Confirm that the planned goods are on the vehicle. This will load stock out of the warehouse without starting the trip.',
         );
         if (!confirmed) return false;
         await provider.loadDelivery(delivery.id);
-        try {
-          await provider.dispatchDelivery(delivery.id);
-        } catch (_) {
-          // loadDelivery succeeded; dispatch will be retried by admin or
-          // the delivery card will refresh to show the loaded state.
-          rethrow;
-        }
+        return true;
+      },
+      successTitle: 'Vehicle loaded',
+      successMessage: 'Start delivery when you leave for the customer.',
+    );
+  }
+
+  Future<void> _startDelivery(_AssignedDelivery delivery) {
+    return _runDeliveryAction(
+      delivery: delivery,
+      perform: (provider) async {
+        await provider.dispatchDelivery(delivery.id);
         return true;
       },
       successTitle: 'Delivery started',
@@ -466,8 +502,11 @@ class _AssignedDeliveriesScreenState extends State<AssignedDeliveriesScreen> {
     }
   }
 
-  void _viewDetails(_AssignedDelivery delivery) {
-    Navigator.of(context).pushNamed(AppRoutes.deliveryDetail(delivery.id));
+  Future<void> _viewDetails(_AssignedDelivery delivery) async {
+    await Navigator.of(
+      context,
+    ).pushNamed(AppRoutes.deliveryDetail(delivery.id));
+    if (mounted) await _loadDeliveries();
   }
 
   void _showSnack({
@@ -648,7 +687,9 @@ class _AssignedDeliveriesScreenState extends State<AssignedDeliveriesScreen> {
                             onPrepareDelivery: delivery.canPrepareDelivery
                                 ? () => _prepareDelivery(delivery)
                                 : null,
-                            onLoadDelivery: delivery.canLoadDelivery
+                            onLoadDelivery: delivery.canStartDelivery
+                                ? () => _startDelivery(delivery)
+                                : delivery.canLoadDelivery
                                 ? () => _loadVehicle(delivery)
                                 : null,
                             onMarkDelivered: delivery.canMarkDelivered
@@ -961,7 +1002,11 @@ class _DeliveryCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final statusTone = _StatusTone.forStatus(
-      delivery.canLoadDelivery ? 'ready' : delivery.status,
+      delivery.canStartDelivery
+          ? 'loaded'
+          : delivery.canLoadDelivery
+          ? 'ready'
+          : delivery.status,
     );
     final compact = MediaQuery.sizeOf(context).width < 360;
     final action = showActions
@@ -1358,9 +1403,10 @@ class _DeliveryCardAction {
         foreground: AppColors.surface,
       );
     }
-    if (delivery.canLoadDelivery && onLoadDelivery != null) {
+    if ((delivery.canStartDelivery || delivery.canLoadDelivery) &&
+        onLoadDelivery != null) {
       return _DeliveryCardAction(
-        label: 'Load Vehicle',
+        label: delivery.canStartDelivery ? 'Start Delivery' : 'Load Vehicle',
         onPressed: onLoadDelivery,
         background: AppColors.deliveryBlue,
         foreground: AppColors.surface,
@@ -2173,7 +2219,8 @@ class _AssignedDelivery {
   bool get canLoadDelivery => status == 'accepted' && internalStatus == 'ready';
 
   bool get canStartDelivery =>
-      status == 'accepted' && internalStatus == 'loaded';
+      status == 'loaded' ||
+      (status == 'accepted' && internalStatus == 'loaded');
 
   bool get canMarkDelivered => status == 'in_transit';
 

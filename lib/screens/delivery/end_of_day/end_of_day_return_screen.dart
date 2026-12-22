@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../../models/field_work.dart';
+
 import '../../../core/theme/app_text_styles.dart';
 import '../../../constants/app_colors.dart';
 import '../../../models/end_of_day_return_models.dart';
@@ -34,7 +36,7 @@ class _EndOfDayReturnScreenState extends State<EndOfDayReturnScreen> {
   String? _reconciliationError;
   List<ReconciliationLine> _summaryLines = const [];
   Map<String, double> _pendingReturns = const {};
-  bool _reconciliationCompleted = false;
+  final _attempt = ClosingAttempt();
   bool _didStartLoad = false;
 
   @override
@@ -85,7 +87,7 @@ class _EndOfDayReturnScreenState extends State<EndOfDayReturnScreen> {
     setState(() {
       _returnError = null;
       _pendingReturns = Map<String, double>.from(returns);
-      _reconciliationCompleted = false;
+      _attempt.reset();
       _step = _EndOfDayStep.reconcile;
     });
   }
@@ -95,8 +97,17 @@ class _EndOfDayReturnScreenState extends State<EndOfDayReturnScreen> {
     required String notes,
   }) async {
     final session = _session;
-    if (session == null) return;
-
+    if (session == null ||
+        _isSavingReconciliation ||
+        _step == _EndOfDayStep.summary)
+      return;
+    if (_attempt.reconciled &&
+        !_attempt.canRetry(session.id, physicalCounts, notes.trim())) {
+      setState(
+        () => _reconciliationError = 'Counts already reconciled. Restore the original counts and notes to retry only the return.',
+      );
+      return;
+    }
     setState(() {
       _reconciliationError = null;
       _isSavingReconciliation = true;
@@ -112,12 +123,13 @@ class _EndOfDayReturnScreenState extends State<EndOfDayReturnScreen> {
         };
       }).toList();
       final provider = ApiProviderScope.of(context);
-      if (!_reconciliationCompleted) {
+      if (!_attempt.reconciled) {
         await provider.reconcileVehicleStock(
           sessionId: session.id,
           payload: {'notes': notes.trim(), 'items': payloadItems},
         );
-        _reconciliationCompleted = true;
+        _attempt.remember(session.id, physicalCounts, notes.trim());
+        if (!mounted) return;
       }
 
       final returnItems = session.items.map((item) {
@@ -159,8 +171,9 @@ class _EndOfDayReturnScreenState extends State<EndOfDayReturnScreen> {
     } catch (_) {
       if (!mounted) return;
       setState(() {
-        _reconciliationError =
-            'Failed to save reconciliation. Please try again.';
+        _reconciliationError = _attempt.reconciled
+            ? 'Counts saved. Return not confirmed. Verify stock before retrying the return.'
+            : 'Reconciliation not confirmed. Check stock before retrying.';
       });
     } finally {
       if (mounted) {
@@ -292,6 +305,11 @@ class _EndOfDayReturnScreenState extends State<EndOfDayReturnScreen> {
   }
 
   void _handleLeadingTap() {
+    if (_isSavingReconciliation) return;
+    if (_step == _EndOfDayStep.summary || _attempt.reconciled) {
+      _scaffoldKey.currentState?.openDrawer();
+      return;
+    }
     if (_step == _EndOfDayStep.returnStock) {
       _scaffoldKey.currentState?.openDrawer();
       return;

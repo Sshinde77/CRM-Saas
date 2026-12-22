@@ -1,5 +1,7 @@
-﻿import '../../../models/list_pagination.dart';
+import '../../../models/list_pagination.dart';
+import '../../../models/field_work.dart';
 import '../../../widgets/list_pagination_bar.dart';
+
 import 'package:flutter/material.dart';
 
 import 'package:crm_saas/core/theme/app_text_styles.dart';
@@ -39,44 +41,71 @@ class _SalesManagerFollowUpsScreenState
   final TextEditingController _searchController = TextEditingController();
   String _selectedFilter = 'All';
 
-  final List<_FollowUpItem> _items = [
-    _FollowUpItem(
-      customerName: 'Shree Ganesh Traders',
-      dateLabel: '18 May 2024',
-      timeLabel: '10:30 AM',
-      note: 'Call regarding pending payment and next order.',
-      status: 'Pending',
-      color: AppColors.orange,
-      priority: 'High',
-      phone: '+91 98765 43210',
-      contactPerson: 'Rajesh Sharma',
-      followUpType: 'Call',
-    ),
-    _FollowUpItem(
-      customerName: 'Maa Durga Stores',
-      dateLabel: '19 May 2024',
-      timeLabel: '02:15 PM',
-      note: 'Discuss scheme pricing and new products.',
-      status: 'Done',
-      color: AppColors.green,
-      priority: 'Medium',
-      phone: '+91 98210 77441',
-      contactPerson: 'Neha Verma',
-      followUpType: 'Meeting',
-    ),
-    _FollowUpItem(
-      customerName: 'Patel Retailers',
-      dateLabel: '20 May 2024',
-      timeLabel: '04:00 PM',
-      note: 'Send quotation and confirm requirement list.',
-      status: 'Pending',
-      color: AppColors.blue,
-      priority: 'Low',
-      phone: '+91 98980 22118',
-      contactPerson: 'Amit Patel',
-      followUpType: 'Email',
-    ),
-  ];
+  final List<_FollowUpItem> _items = [];
+  int _request = 0;
+  bool _loadingActivity = true;
+  bool _failed = false;
+  Future<void> _reloadActivity() async {
+    if (!mounted) return;
+    final seq = ++_request;
+    setState(() {
+      _loadingActivity = true;
+      _failed = false;
+    });
+    try {
+      final rows = await ApiProviderScope.read(context).service
+          .fieldActivity(visits: false);
+      if (!mounted || seq != _request) return;
+      final items = [
+        for (final r in rows)
+          if (![
+            'cancelled',
+            'canceled',
+            'voided',
+          ].contains(fieldText(r, ['status']).toLowerCase()))
+            _FollowUpItem(
+              id: workId(r, false),
+              title: fieldText(r, ['title']),
+              customerName: fieldName(r),
+              dateLabel: fieldText(r, ['due_date']),
+              timeLabel: fieldText(r, ['due_time']),
+              note: fieldText(r, ['description', 'notes']),
+              status: fieldDone(r) ? 'Done' : 'Pending',
+              color: fieldDone(r) ? AppColors.green : AppColors.orange,
+              priority: fieldText(r, ['priority']),
+              phone: fieldText(r, ['phone', 'contact_phone']),
+              contactPerson: fieldText(r, ['contact_name', 'assigned_to_name']),
+              followUpType: fieldText(r, [
+                'follow_up_type',
+                'type',
+              ], fallback: 'Follow-up'),
+            ),
+      ];
+      setState(() {
+        _items
+          ..clear()
+          ..addAll(items);
+      });
+    } catch (_) {
+      if (mounted && seq == _request)
+        setState(() {
+          _failed = true;
+        });
+    } finally {
+      if (mounted && seq == _request)
+        setState(() {
+          _loadingActivity = false;
+        });
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _reloadActivity();
+    });
+  }
 
   @override
   void dispose() {
@@ -95,6 +124,7 @@ class _SalesManagerFollowUpsScreenState
               : item.status == _selectedFilter);
       final matchesQuery =
           query.isEmpty ||
+          item.title.toLowerCase().contains(query) ||
           item.customerName.toLowerCase().contains(query) ||
           item.contactPerson.toLowerCase().contains(query) ||
           item.note.toLowerCase().contains(query);
@@ -107,8 +137,7 @@ class _SalesManagerFollowUpsScreenState
       MaterialPageRoute(builder: (_) => _FollowUpDetailScreen(item: item)),
     );
     if (updated == null || !mounted) return;
-    final index = _items.indexOf(item);
-    if (index != -1) setState(() => _items[index] = updated);
+    await _reloadActivity();
   }
 
   void _showSnack(String action) {
@@ -202,7 +231,7 @@ class _SalesManagerFollowUpsScreenState
       MaterialPageRoute(builder: (_) => const _CreateFollowUpPage()),
     );
     if (result == null || !mounted) return;
-    setState(() => _items.insert(0, result));
+    await _reloadActivity();
   }
 
   @override
@@ -211,9 +240,8 @@ class _SalesManagerFollowUpsScreenState
       _visibleItems,
       filterKey: _searchController.text + _selectedFilter,
     );
-    final textScaler = MediaQuery.textScalerOf(
-      context,
-    ).clamp(minScaleFactor: 0.9, maxScaleFactor: 1.2);
+    final textScaler = MediaQuery.textScalerOf(context)
+        .clamp(minScaleFactor: 0.9, maxScaleFactor: 1.2);
     return MediaQuery(
       data: MediaQuery.of(context).copyWith(textScaler: textScaler),
       child: Scaffold(
@@ -231,10 +259,16 @@ class _SalesManagerFollowUpsScreenState
                 onNotificationTap: () =>
                     Navigator.of(context).pushNamed(AppRoutes.notifications),
               ),
+              if (_loadingActivity) const LinearProgressIndicator(),
+              if (_failed)
+                TextButton(
+                  onPressed: _reloadActivity,
+                  child: const Text('Follow-ups unavailable. Retry'),
+                ),
               Expanded(
                 child: RefreshIndicator(
                   color: AppColors.primary,
-                  onRefresh: () async => setState(() {}),
+                  onRefresh: _reloadActivity,
                   child: CustomScrollView(
                     physics: const AlwaysScrollableScrollPhysics(),
                     slivers: [
@@ -273,7 +307,7 @@ class _SalesManagerFollowUpsScreenState
                                       ManagementKpiData(
                                         label: 'High Priority',
                                         value:
-                                            '${_items.where((item) => item.priority == 'High').length}',
+                                            '${_items.where((item) => item.priority.toLowerCase() == 'high').length}',
                                         icon: Icons.flag_outlined,
                                         color: AppColors.deliveryRed,
                                         background: AppColors.deliveryRedSoft,
@@ -402,7 +436,9 @@ class _FollowUpSummary extends StatelessWidget {
   Widget build(BuildContext context) {
     final pending = items.where((item) => item.status == 'Pending').length;
     final done = items.where((item) => item.status == 'Done').length;
-    final high = items.where((item) => item.priority == 'High').length;
+    final high = items
+        .where((item) => item.priority.toLowerCase() == 'high')
+        .length;
     return LayoutBuilder(
       builder: (context, constraints) {
         final cards = [
@@ -841,6 +877,32 @@ class _FollowUpDetailScreenState extends State<_FollowUpDetailScreen> {
     _item = widget.item;
   }
 
+  bool _finishing = false;
+  Future<bool> _finish(String id, String feedback) async {
+    if (_finishing) return false;
+    _finishing = true;
+    try {
+      if (id.isEmpty) throw const FormatException();
+      await ApiProviderScope.read(context).service
+          .completeFieldActivity(false, id, feedback);
+      return true;
+    } catch (_) {
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              id.isEmpty
+                  ? 'Open the saved record from the activity list to complete it.'
+                  : 'Completion not confirmed. Refresh before retrying.',
+            ),
+          ),
+        );
+      return false;
+    } finally {
+      _finishing = false;
+    }
+  }
+
   Future<void> _markCompleted() async {
     final feedback = await showCompletionFeedbackSheet(
       context: context,
@@ -848,6 +910,7 @@ class _FollowUpDetailScreenState extends State<_FollowUpDetailScreen> {
       subjectLabel: _item.customerName,
     );
     if (!mounted || feedback == null) return;
+    if (!await _finish(_item.id, feedback) || !mounted) return;
     setState(() {
       _item = _item.copyWith(
         status: 'Done',
@@ -867,9 +930,8 @@ class _FollowUpDetailScreenState extends State<_FollowUpDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final textScaler = MediaQuery.textScalerOf(
-      context,
-    ).clamp(minScaleFactor: 0.9, maxScaleFactor: 1.2);
+    final textScaler = MediaQuery.textScalerOf(context)
+        .clamp(minScaleFactor: 0.9, maxScaleFactor: 1.2);
     return MediaQuery(
       data: MediaQuery.of(context).copyWith(textScaler: textScaler),
       child: PopScope(
@@ -1298,7 +1360,17 @@ class _CreateFollowUpPageState extends State<_CreateFollowUpPage> {
     String? leadsError;
 
     try {
-      final raw = await provider.fetchLeads();
+      final raw = <Map<String, dynamic>>[];
+      final pagination = ListPagination()..pageSize = 100;
+      try {
+        do {
+          raw.addAll(await provider.fetchLeads(pagination: pagination));
+          if (pagination.page >= pagination.totalPages) break;
+          pagination.page++;
+        } while (true);
+      } finally {
+        pagination.dispose();
+      }
       leads = raw
           .map(_LeadOption.fromJson)
           .where((l) => l.id.isNotEmpty && l.name.isNotEmpty)
@@ -1366,7 +1438,9 @@ class _CreateFollowUpPageState extends State<_CreateFollowUpPage> {
     super.dispose();
   }
 
-  void _save() {
+  bool _saving = false;
+  Future<void> _save() async {
+    if (_saving) return;
     final title = _titleController.text.trim();
     final dateLabel = _dateController.text.trim();
     final timeLabel = _timeController.text.trim();
@@ -1385,11 +1459,40 @@ class _CreateFollowUpPageState extends State<_CreateFollowUpPage> {
       return;
     }
 
-    final currentUser = ApiProviderScope.of(context).currentUser;
+    final provider = ApiProviderScope.read(context);
+    final currentUser = provider.currentUser;
+    final lead = _selectedLead!;
+    setState(() => _saving = true);
+    try {
+      await provider.createFollowUp(
+        request: taskRequest(
+          lead.id,
+          title,
+          note,
+          _selectedDate,
+          _selectedTime.hour,
+          _selectedTime.minute,
+          _priority,
+        ),
+      );
+    } catch (_) {
+      if (mounted) {
+        setState(() => _saving = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Save not confirmed. Check follow-ups before retrying.',
+            ),
+          ),
+        );
+      }
+      return;
+    }
+    if (!mounted) return;
     Navigator.of(context).pop(
       _FollowUpItem(
         title: title,
-        customerName: _selectedLead!.name,
+        customerName: lead.name,
         dateLabel: dateLabel,
         timeLabel: timeLabel,
         note: note.isEmpty ? 'No notes added.' : note,
@@ -1574,7 +1677,7 @@ class _CreateFollowUpPageState extends State<_CreateFollowUpPage> {
               Expanded(
                 flex: 2,
                 child: FilledButton.icon(
-                  onPressed: _save,
+                  onPressed: _saving ? null : _save,
                   icon: const Icon(Icons.playlist_add_check_rounded, size: 20),
                   label: const Text(
                     'Schedule Follow-up',
@@ -1951,7 +2054,9 @@ class _FollowUpItem {
   final String contactPerson;
   final String followUpType;
 
+  final String id;
   _FollowUpItem({
+    this.id = '',
     this.title = 'General Follow-up',
     required this.customerName,
     required this.dateLabel,
@@ -1967,6 +2072,7 @@ class _FollowUpItem {
 
   _FollowUpItem copyWith({String? status, Color? color, String? note}) {
     return _FollowUpItem(
+      id: id,
       title: title,
       customerName: customerName,
       dateLabel: dateLabel,

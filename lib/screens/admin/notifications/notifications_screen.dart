@@ -17,7 +17,7 @@ class NotificationsScreen extends StatefulWidget {
 }
 
 class _NotificationsScreenState extends State<NotificationsScreen> {
-  ApiService get _api => ApiProviderScope.of(context).service;
+  ApiService get _api => ApiProviderScope.read(context).service;
   final _pagination = ListPagination();
   List<NotificationModel> _items = const [];
   bool _loading = true;

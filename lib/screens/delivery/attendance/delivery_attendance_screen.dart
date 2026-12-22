@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+
+import '../../../models/field_work.dart';
 import '../../../widgets/app_skeleton.dart';
 
 import 'package:crm_saas/core/theme/app_text_styles.dart';
@@ -16,8 +18,13 @@ import '../../../widgets/sales_manager/sales_manager_shared_shell.dart';
 import 'delivery_attendance_calendar_screen.dart';
 
 class DeliveryAttendanceScreen extends StatefulWidget {
+  final bool active;
   final bool insideShell;
-  const DeliveryAttendanceScreen({super.key, this.insideShell = false});
+  const DeliveryAttendanceScreen({
+    super.key,
+    this.active = true,
+    this.insideShell = false,
+  });
 
   @override
   State<DeliveryAttendanceScreen> createState() =>
@@ -25,6 +32,21 @@ class DeliveryAttendanceScreen extends StatefulWidget {
 }
 
 class _DeliveryAttendanceScreenState extends State<DeliveryAttendanceScreen> {
+  @override
+  void didUpdateWidget(covariant DeliveryAttendanceScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active && !oldWidget.active) {
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!mounted || !widget.active) return;
+        try {
+          if (_busyTypes.isEmpty) await _refresh();
+        } catch (_) {
+          /* The screen presents the request error. */
+        }
+      });
+    }
+  }
+
   DeliveryAttendanceRecord? _todayAttendance;
 
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
@@ -57,47 +79,41 @@ class _DeliveryAttendanceScreenState extends State<DeliveryAttendanceScreen> {
   }
 
   Future<void> _markNow(_CheckpointType type) async {
-    if (type == _CheckpointType.finalCheckOut &&
-        !isSalesManagerSession(context)) {
-      final blocked = await _isVehicleStockOpen();
-      if (!mounted) return;
-      if (blocked) {
-        _openEndOfDayForCheckOut();
-        return;
-      }
-    }
-
+    if (_busyTypes.isNotEmpty) return;
     setState(() {
       _markError = null;
       _busyTypes.add(type.apiValue);
     });
-
+    bool sent = false, confirmed = false;
     try {
-      await ApiProviderScope.of(context).checkInAttendance(type.apiValue);
-      await _refresh();
-    } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _markError = 'Failed to mark attendance. Please try again.';
-      });
-    } finally {
-      if (mounted) {
-        setState(() => _busyTypes.remove(type.apiValue));
+      final provider = ApiProviderScope.read(context);
+      if (type == _CheckpointType.finalCheckOut &&
+          !isSalesManagerSession(context)) {
+        final id = provider.currentUser?.id?.trim() ?? '';
+        if (id.isEmpty) throw const FormatException();
+        final stock = await provider.fetchCurrentVehicleStock(id);
+        if (!mounted) return;
+        if (stockBlocksCheckout(stock)) {
+          _openEndOfDayForCheckOut();
+          return;
+        }
       }
-    }
-  }
-
-  Future<bool> _isVehicleStockOpen() async {
-    try {
-      final provider = ApiProviderScope.of(context);
-      final userId = provider.currentUser?.id ?? '';
-      if (userId.isEmpty) return false;
-      final session = await provider.fetchCurrentVehicleStock(userId);
-      if (session == null) return false;
-      final status = (session['status'] as String? ?? '').trim().toLowerCase();
-      return const {'active', 'open', 'in_progress', 'loaded'}.contains(status);
+      sent = true;
+      await provider.checkInAttendance(type.apiValue);
+      confirmed = true;
+      if (mounted) await _refresh();
     } catch (_) {
-      return false;
+      if (mounted) {
+        setState(() {
+          _markError = confirmed
+              ? 'Attendance saved. Refresh history.'
+              : sent
+              ? 'Attendance not confirmed. Refresh before retrying.'
+              : 'Unable to verify vehicle stock. Check your connection before checkout.';
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _busyTypes.remove(type.apiValue));
     }
   }
 
@@ -293,7 +309,13 @@ class _CheckpointsCard extends StatelessWidget {
             _InlineError(message: error!, onDismiss: onDismissError),
           ],
           const SizedBox(height: 14),
-          checkInTime == null
+          checkOutTime != null
+              ? ListTile(
+                  leading: const Icon(Icons.task_alt),
+                  title: const Text('Checked out'),
+                  subtitle: Text(formatAttendanceTime(checkOutTime)),
+                )
+              : checkInTime == null
               ? _CheckpointActionButton(
                   checkpoint: _CheckpointType.officeCheckIn,
                   label: 'Check In',

@@ -6,7 +6,7 @@ import '../accountant/dashboard/accountant_dashboard_screen.dart';
 import '../admin/dashboard/admin_dashboard_screen.dart';
 import '../../widgets/delivery/delivery_shell.dart';
 import '../../widgets/sales_manager/sales_manager_shell.dart';
-import '../super_admin/dashboard/super_admin_dashboard_screen.dart';
+import '../auth/login_screen.dart';
 import 'role_workspace_screen.dart';
 
 class RoleHomeScreen extends StatelessWidget {
@@ -25,8 +25,11 @@ class RoleHomeScreen extends StatelessWidget {
 
     switch (AppRole.fromRaw(resolvedRole)) {
       case AppRole.superAdmin:
-        return const SuperAdminDashboardScreen();
+        return const LoginScreen();
       case AppRole.admin:
+        final profile = ApiProviderScope.maybeOf(context)?.authMe;
+        if (AppRole.fromRaw(profile?.user?.role) != AppRole.admin ||
+            profile?.fullAccess != true) return const LoginScreen();
         return const AdminDashboardScreen();
       case AppRole.salesManager:
         return const SalesManagerShell();

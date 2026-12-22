@@ -178,9 +178,9 @@ class _CustomerLocationPickerScreenState
     final token = ++_lookupToken;
     setState(() => _resolvingPlace = true);
     try {
-      final result = await _searchService.reverseLookup(
-        latlong.LatLng(point.latitude, point.longitude),
-      );
+      final result = await _searchService
+          .reverseLookup(latlong.LatLng(point.latitude, point.longitude))
+          .timeout(const Duration(seconds: 10));
       if (!mounted || token != _lookupToken) return;
       setState(() {
         _selectedDetails = result;
@@ -200,13 +200,16 @@ class _CustomerLocationPickerScreenState
     if (_locating) return;
     setState(() => _locating = true);
     try {
-      final enabled = await Geolocator.isLocationServiceEnabled();
+      final enabled = await Geolocator.isLocationServiceEnabled().timeout(
+        const Duration(seconds: 5),
+      );
       if (!enabled) {
         if (!silent) _showSnack('Please turn on location services.');
         return;
       }
 
       var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied && silent) return;
       if (permission == LocationPermission.denied) {
         permission = await Geolocator.requestPermission();
       }
@@ -227,8 +230,10 @@ class _CustomerLocationPickerScreenState
       final position = await Geolocator.getCurrentPosition(
         locationSettings: const LocationSettings(
           accuracy: LocationAccuracy.high,
+          timeLimit: Duration(seconds: 15),
         ),
       );
+      if (!mounted || (silent && _selected != null)) return;
       await _selectLocation(
         google_maps.LatLng(position.latitude, position.longitude),
       );

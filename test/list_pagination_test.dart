@@ -169,11 +169,21 @@ void main() {
         home: Scaffold(
           body: StatefulBuilder(
             builder: (context, setState) {
-              return ListPaginationBar(
-                pagination: pagination,
-                onChanged: () => setState(() {
-                  changes++;
-                }),
+              return Column(
+                children: [
+                  ListPaginationPageSize(
+                    pagination: pagination,
+                    onChanged: () => setState(() {
+                      changes++;
+                    }),
+                  ),
+                  ListPaginationBar(
+                    pagination: pagination,
+                    onChanged: () => setState(() {
+                      changes++;
+                    }),
+                  ),
+                ],
               );
             },
           ),

@@ -38,7 +38,7 @@ class _AdminUserListScreenState extends State<AdminUserListScreen> {
 
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   final TextEditingController _searchController = TextEditingController();
-  ApiService get _apiService => ApiProviderScope.of(context).service;
+  ApiService get _apiService => ApiProviderScope.read(context).service;
   late Future<List<AppUser>> _usersFuture;
 
   static const Color textPrimary = AppColors.textPrimary;

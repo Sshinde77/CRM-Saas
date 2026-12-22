@@ -15,7 +15,7 @@ import '../models/auth_models.dart';
 import '../services/api_service.dart';
 import '../services/push_notification_service.dart';
 import '../models/role_model.dart';
-import '../core/roles/app_role.dart';
+import '../core/roles/mobile_access.dart';
 
 class ApiProvider extends ChangeNotifier {
   ApiProvider({ApiService? apiService})
@@ -40,7 +40,7 @@ class ApiProvider extends ChangeNotifier {
   ApiService get service => _apiService;
 
   bool can(String module, String action) =>
-      _authMe?.can(module, action) ?? true;
+      _authMe?.can(module, action) ?? false;
   bool canView(String module) => can(module, 'view');
 
   Future<AuthSession> login({
@@ -146,15 +146,18 @@ class ApiProvider extends ChangeNotifier {
   }
 
   Future<AuthSession> _completeLogin(AuthSession session) async {
-    _session = session;
-    _currentUser = session.user;
-    final authMe = await _apiService.fetchAuthMeDetails();
-    _authMe = authMe;
-    _currentUser = authMe.user ?? session.user;
-
-    final role = _currentUser?.role ?? session.user?.role;
-    final appRole = AppRole.fromRaw(role);
-    if (appRole == AppRole.admin || appRole == AppRole.superAdmin) {
+    _session = null;
+    _authMe = null;
+    _currentUser = null;
+    _roles = null;
+    late final AuthMeResponse authMe;
+    try {
+      authMe = await _apiService.fetchAuthMeDetails();
+    } catch (_) {
+      await ApiService.clearLocalAuthState();
+      rethrow;
+    }
+    if (!acceptsMobileProfile(session.user?.role, authMe)) {
       // Login responses are persisted by ApiService before auth/me is fetched.
       // Remove that session so an unsupported role cannot enter on restart.
       try {
@@ -166,11 +169,14 @@ class ApiProvider extends ChangeNotifier {
       _currentUser = null;
       _authMe = null;
       throw const ApiException(
-        message: 'Admin and Super Admin accounts cannot log in to this app.',
+        message: 'This account does not have verified mobile workspace access.',
         code: 'role_not_supported',
       );
     }
 
+    _session = session;
+    _authMe = authMe;
+    _currentUser = authMe.user ?? session.user;
     notifyListeners();
     // Registration is best-effort and must not block the login flow.
     if (kDebugMode)
@@ -244,6 +250,8 @@ class ApiProvider extends ChangeNotifier {
       _setLoading(false);
     }
   }
+
+  void resetRoleCatalog() { _roles = null; }
 
   Future<List<RoleModel>> fetchRoles({bool force = false}) async {
     if (!force && _roles != null) {
@@ -1276,17 +1284,27 @@ class ApiProvider extends ChangeNotifier {
     _errorMessage = null;
 
     try {
-      await PushNotificationService.instance.unregisterForSignedOutUser();
-      await _apiService.logout();
+      try {
+        await PushNotificationService.instance.unregisterForSignedOutUser()
+            .timeout(const Duration(seconds: 6));
+      } catch (_) {
+        // Failure to unregister push must not trap the user in a session.
+      }
+      try {
+        await _apiService.logout();
+      } catch (_) {
+        // Remote revocation may be unavailable while offline.
+      }
+    } finally {
       _session = null;
       _currentUser = null;
-      notifyListeners();
-    } catch (error) {
-      _errorMessage = error.toString();
-      notifyListeners();
-      rethrow;
-    } finally {
-      _setLoading(false);
+      _authMe = null;
+      _roles = null;
+      try {
+        await ApiService.clearLocalAuthState();
+      } finally {
+        _setLoading(false);
+      }
     }
   }
 
@@ -1313,6 +1331,9 @@ class ApiProviderScope extends InheritedNotifier<ApiProvider> {
     required ApiProvider notifier,
     required super.child,
   }) : super(notifier: notifier);
+
+  static ApiProvider read(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<ApiProviderScope>()!.notifier!;
 
   static ApiProvider of(BuildContext context) {
     final scope = context
