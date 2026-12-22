@@ -79,6 +79,35 @@ class ApiProvider extends ChangeNotifier {
     }
   }
 
+  Future<AuthSession> loginWithApple({
+    required String identityToken,
+    required String nonce,
+    String? authorizationCode,
+    String? email,
+    String? givenName,
+    String? familyName,
+  }) async {
+    _setLoading(true);
+    _errorMessage = null;
+    try {
+      final session = await _apiService.loginWithApple(
+        identityToken: identityToken,
+        nonce: nonce,
+        authorizationCode: authorizationCode,
+        email: email,
+        givenName: givenName,
+        familyName: familyName,
+      );
+      return await _completeLogin(session);
+    } catch (error) {
+      _errorMessage = error.toString();
+      notifyListeners();
+      rethrow;
+    } finally {
+      _setLoading(false);
+    }
+  }
+
   Future<({String detail, int resendAfter})> sendPhoneOtp({
     required String phone,
   }) async {

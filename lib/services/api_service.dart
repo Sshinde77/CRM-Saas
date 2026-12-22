@@ -360,6 +360,56 @@ class ApiService {
     }
   }
 
+  Future<AuthSession> loginWithApple({
+    required String identityToken,
+    required String nonce,
+    String? authorizationCode,
+    String? email,
+    String? givenName,
+    String? familyName,
+  }) async {
+    if (identityToken.trim().isEmpty) {
+      throw const ApiException(message: 'Apple identity token is missing.');
+    }
+    try {
+      final response = await _send(
+        method: 'POST',
+        endpoint: '/auth/apple',
+        requiresAuth: false,
+        body: {
+          'identity_token': identityToken,
+          'nonce': nonce,
+          if (authorizationCode != null) 'authorization_code': authorizationCode,
+          if (email != null) 'email': email,
+          if (givenName != null) 'first_name': givenName,
+          if (familyName != null) 'last_name': familyName,
+        },
+        timeout: ApiConstants.loginRequestTimeout,
+      );
+      if (_extractErrorCode(response.body) == 'registration_required') {
+        throw const ApiException(code: 'registration_required', message: '');
+      }
+      return await _saveLoginResponse(response);
+    } on ApiException catch (error) {
+      final message = error.code == 'registration_required'
+          ? 'No CRM account was found. Contact your administrator.'
+          : switch (error.statusCode) {
+              409 =>
+                'This Apple account conflicts with an existing CRM account. Contact your administrator.',
+              403 =>
+                'Your CRM account is deactivated. Contact your administrator.',
+              503 =>
+                'Apple sign-in is currently unavailable. Please use email sign-in or try again later.',
+              _ => error.message,
+            };
+      throw ApiException(
+        statusCode: error.statusCode,
+        code: error.code,
+        message: message,
+      );
+    }
+  }
+
   Future<AuthSession> _saveLoginResponse(http.Response response) async {
     final responseBody = response.body.trim();
     final decoded = _requireDecodedMap(

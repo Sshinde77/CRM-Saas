@@ -146,7 +146,7 @@ class _CreateDeliveryOrderScreenState extends State<CreateDeliveryOrderScreen> {
       _loadSection('Products', () async {
         final rows = await api.fetchProducts(isActive: true);
         final products = rows
-            .map(_OrderProduct.fromJson)
+            .expand(_OrderProduct.expandJson)
             .where((p) => p.id.isNotEmpty)
             .toList();
         if (mounted) setState(() => _products = products);
@@ -199,6 +199,22 @@ class _CreateDeliveryOrderScreenState extends State<CreateDeliveryOrderScreen> {
         final stock = _stockFromRow(row);
         if (productId.isNotEmpty && stock != null) {
           stockByProductId[productId] = stock;
+        }
+        final vRaw = row['variations'] ?? row['variants'];
+        if (productId.isNotEmpty && vRaw is List) {
+          for (final v in vRaw.whereType<Map>()) {
+            final vm = Map<String, dynamic>.from(v);
+            final vid = _text(vm, ['variant_id', 'id', '_id']);
+            final vStock = _OrderProduct.readStock(vm);
+            if (vid.isNotEmpty && vStock != null) {
+              stockByProductId[_OrderProduct.stockKey(productId, vid)] = vStock;
+            }
+          }
+        }
+        final rowVariant = _text(row, ['variant_id', 'variantId']);
+        if (productId.isNotEmpty && rowVariant.isNotEmpty && stock != null) {
+          stockByProductId[_OrderProduct.stockKey(productId, rowVariant)] =
+              stock;
         }
       }
       if (mounted) {
@@ -2017,7 +2033,9 @@ class _SalesOrderPreviewPageState extends State<_SalesOrderPreviewPage> {
             'items': [
               for (final item in _items)
                 {
-                  'product_id': item.product.id,
+                  'product_id': item.product.productId,
+                  if (item.product.variantId.isNotEmpty)
+                    'variant_id': item.product.variantId,
                   'quantity': item.quantity,
                   'unit_price': item.unitPrice,
                   'uom': item.product.unit,
@@ -2135,7 +2153,9 @@ class _SalesOrderPreviewPageState extends State<_SalesOrderPreviewPage> {
           'items': [
             for (final item in _items)
               {
-                'product_id': item.product.id,
+                'product_id': item.product.productId,
+                if (item.product.variantId.isNotEmpty)
+                  'variant_id': item.product.variantId,
                 'quantity': item.quantity,
                 'unit_price': item.unitPrice,
                 'uom': item.product.unit,
@@ -2325,7 +2345,14 @@ class _SalesOrderPreviewPageState extends State<_SalesOrderPreviewPage> {
     }
     return rows.whereType<Map>().map((row) {
       final id = row['product_id']?.toString();
-      final product = _items.where((item) => item.product.id == id).firstOrNull;
+      final vid = row['variant_id']?.toString() ?? '';
+      final product = _items
+          .where(
+            (item) =>
+                item.product.productId == id &&
+                (vid.isEmpty || item.product.variantId == vid),
+          )
+          .firstOrNull;
       final name = row['product_name']?.toString().trim();
       final label = name != null && name.isNotEmpty
           ? name
@@ -3219,6 +3246,11 @@ class _OrderProduct {
   final double price;
   final double taxRate;
   final double? stock;
+
+  /// Real backend product id. [id] is the unique list key, which becomes
+  /// `productId::variantId` for a variant row.
+  final String productId;
+  final String variantId;
   const _OrderProduct(
     this.id,
     this.name,
@@ -3228,8 +3260,66 @@ class _OrderProduct {
     this.image,
     this.price,
     this.stock,
-    this.taxRate,
-  );
+    this.taxRate, {
+    String? productId,
+    this.variantId = '',
+  }) : productId = productId ?? id;
+
+  static String stockKey(String productId, String variantId) =>
+      variantId.isEmpty ? productId : '$productId::$variantId';
+
+  /// One row per variant (variations) when the product has more than one,
+  /// otherwise a single product row.
+  static List<_OrderProduct> expandJson(Map<String, dynamic> json) {
+    final base = _OrderProduct.fromJson(json);
+    final nested = json['product'];
+    final data = nested is Map<String, dynamic> ? {...json, ...nested} : json;
+    final raw = data['variations'] ?? data['variants'];
+    final variations = raw is List
+        ? raw.whereType<Map>().map((m) => Map<String, dynamic>.from(m)).toList()
+        : <Map<String, dynamic>>[];
+    final usable = variations
+        .where((v) => _text(v, ['id', '_id', 'variant_id']).isNotEmpty)
+        .toList();
+    if (usable.length < 2 &&
+        !(usable.length == 1 && _isNamedVariant(usable.first))) {
+      if (usable.length == 1) {
+        return [base._withVariant(usable.first)];
+      }
+      return [base];
+    }
+    return [for (final v in usable) base._withVariant(v)];
+  }
+
+  static bool _isNamedVariant(Map<String, dynamic> v) {
+    final name = _text(v, ['name', 'size', 'title']).toLowerCase();
+    return name.isNotEmpty && name != 'default';
+  }
+
+  _OrderProduct _withVariant(Map<String, dynamic> v) {
+    final vid = _text(v, ['id', '_id', 'variant_id']);
+    final vName = _text(v, ['name', 'size', 'title', 'variant_name']);
+    final showName = vName.isNotEmpty && vName.toLowerCase() != 'default';
+    final vPrice = double.tryParse(
+      _text(v, ['selling_price', 'price', 'sellingPrice', 'unit_price', 'mrp']),
+    );
+    final vStock = readStock(v);
+    final vSku = _text(v, ['sku', 'SKU']);
+    final vImage = productImageUrlFromJson(v);
+    return _OrderProduct(
+      stockKey(productId, vid),
+      showName ? '$name - $vName' : name,
+      vSku.isNotEmpty ? vSku : sku,
+      unit,
+      category,
+      (vImage != null && vImage.isNotEmpty) ? vImage : image,
+      (vPrice != null && vPrice > 0) ? vPrice : price,
+      vStock ?? stock,
+      taxRate,
+      productId: productId,
+      variantId: vid,
+    );
+  }
 
   String get availabilityLabel {
     final available = stock;

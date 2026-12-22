@@ -8,6 +8,7 @@ import '../../constants/app_colors.dart';
 import '../../models/auth_models.dart';
 import '../../providers/api_provider.dart';
 import '../../services/api_service.dart';
+import '../../services/apple_auth_service.dart';
 import '../../services/google_auth_service.dart';
 import '../../services/push_notification_service.dart';
 import '../shared/role_home_screen.dart';
@@ -224,6 +225,39 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                 )
               : null,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  Future<void> _handleAppleSignIn() async {
+    if (_isLoading) return;
+    setState(() => _isLoading = true);
+    try {
+      await PushNotificationService.instance.requestPermissionBeforeLogin();
+      final apple = await AppleAuthService().signIn();
+      if (apple == null || !mounted) return;
+      final apiProvider = ApiProviderScope.of(context);
+      final session = await apiProvider.loginWithApple(
+        identityToken: apple.identityToken,
+        nonce: apple.rawNonce,
+        authorizationCode: apple.authorizationCode,
+        email: apple.email,
+        givenName: apple.givenName,
+        familyName: apple.familyName,
+      );
+      _finishSignIn(apiProvider, session);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            error is ApiException
+                ? error.message
+                : 'Sign in with Apple failed. Please try again.',
+          ),
         ),
       );
     } finally {
@@ -510,6 +544,12 @@ class _LoginScreenState extends State<LoginScreen> {
                         _GoogleSignInButton(
                           onTap: _isLoading ? null : _handleGoogleSignIn,
                         ),
+                        if (AppleAuthService.isSupported) ...[
+                          const SizedBox(height: 12),
+                          _AppleSignInButton(
+                            onTap: _isLoading ? null : _handleAppleSignIn,
+                          ),
+                        ],
                         // Registration link is intentionally hidden from the
                         // login page for now. The registration screen remains
                         // available for future use.
@@ -732,6 +772,51 @@ class _PrimaryButton extends StatelessWidget {
                   fontSize: 14,
                 ),
               ),
+      ),
+    );
+  }
+}
+
+class _AppleSignInButton extends StatelessWidget {
+  final VoidCallback? onTap;
+
+  const _AppleSignInButton({required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      label: 'Sign in with Apple',
+      button: true,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(20),
+        child: AnimatedOpacity(
+          duration: const Duration(milliseconds: 120),
+          opacity: onTap == null ? 0.55 : 1.0,
+          child: Container(
+            height: 52,
+            decoration: BoxDecoration(
+              color: Colors.black,
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: const Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(Icons.apple, color: Colors.white, size: 24),
+                SizedBox(width: 10),
+                Text(
+                  'Sign in with Apple',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 0.1,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
