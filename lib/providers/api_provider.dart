@@ -108,6 +108,37 @@ class ApiProvider extends ChangeNotifier {
     }
   }
 
+  Future<({String email, String name})> fetchSocialRegistrationInfo({
+    required String registrationCode,
+  }) => _apiService.fetchSocialRegistrationInfo(
+    registrationCode: registrationCode,
+  );
+
+  Future<AuthSession> completeSocialRegistration({
+    required String registrationCode,
+    required String organizationName,
+    required String adminName,
+    required String password,
+  }) async {
+    _setLoading(true);
+    _errorMessage = null;
+    try {
+      final session = await _apiService.completeSocialRegistration(
+        registrationCode: registrationCode,
+        organizationName: organizationName,
+        adminName: adminName,
+        password: password,
+      );
+      return await _completeLogin(session);
+    } catch (error) {
+      _errorMessage = error.toString();
+      notifyListeners();
+      rethrow;
+    } finally {
+      _setLoading(false);
+    }
+  }
+
   Future<({String detail, int resendAfter})> sendPhoneOtp({
     required String phone,
   }) async {
@@ -251,7 +282,9 @@ class ApiProvider extends ChangeNotifier {
     }
   }
 
-  void resetRoleCatalog() { _roles = null; }
+  void resetRoleCatalog() {
+    _roles = null;
+  }
 
   Future<List<RoleModel>> fetchRoles({bool force = false}) async {
     if (!force && _roles != null) {
@@ -1285,7 +1318,8 @@ class ApiProvider extends ChangeNotifier {
 
     try {
       try {
-        await PushNotificationService.instance.unregisterForSignedOutUser()
+        await PushNotificationService.instance
+            .unregisterForSignedOutUser()
             .timeout(const Duration(seconds: 6));
       } catch (_) {
         // Failure to unregister push must not trap the user in a session.

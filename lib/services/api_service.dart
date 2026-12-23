@@ -30,7 +30,15 @@ class ApiException implements Exception {
   final String message;
   final String? code;
 
-  const ApiException({this.statusCode, required this.message, this.code});
+  /// One-time code returned when a social sign-in has no CRM account yet.
+  final String? registrationCode;
+
+  const ApiException({
+    this.statusCode,
+    required this.message,
+    this.code,
+    this.registrationCode,
+  });
 
   @override
   String toString() => message;
@@ -338,7 +346,11 @@ class ApiService {
         timeout: ApiConstants.loginRequestTimeout,
       );
       if (_extractErrorCode(response.body) == 'registration_required') {
-        throw const ApiException(code: 'registration_required', message: '');
+        throw ApiException(
+          code: 'registration_required',
+          message: '',
+          registrationCode: _extractRegistrationCode(response.body),
+        );
       }
       return await _saveLoginResponse(response);
     } on ApiException catch (error) {
@@ -357,6 +369,7 @@ class ApiService {
         statusCode: error.statusCode,
         code: error.code,
         message: message,
+        registrationCode: error.registrationCode,
       );
     }
   }
@@ -380,7 +393,8 @@ class ApiService {
         body: {
           'identity_token': identityToken,
           'nonce': nonce,
-          if (authorizationCode != null) 'authorization_code': authorizationCode,
+          if (authorizationCode != null)
+            'authorization_code': authorizationCode,
           if (email != null) 'email': email,
           if (givenName != null) 'first_name': givenName,
           if (familyName != null) 'last_name': familyName,
@@ -388,27 +402,90 @@ class ApiService {
         timeout: ApiConstants.loginRequestTimeout,
       );
       if (_extractErrorCode(response.body) == 'registration_required') {
-        throw const ApiException(code: 'registration_required', message: '');
+        throw ApiException(
+          code: 'registration_required',
+          message: '',
+          registrationCode: _extractRegistrationCode(response.body),
+        );
       }
       return await _saveLoginResponse(response);
     } on ApiException catch (error) {
-      final message = error.code == 'registration_required'
-          ? 'No CRM account was found. Contact your administrator.'
-          : switch (error.statusCode) {
-              409 =>
-                'This Apple account conflicts with an existing CRM account. Contact your administrator.',
-              403 =>
-                'Your CRM account is deactivated. Contact your administrator.',
-              503 =>
-                'Apple sign-in is currently unavailable. Please use email sign-in or try again later.',
-              _ => error.message,
-            };
+      if (error.code == 'registration_required') rethrow;
+      // 409 and 503 messages come from the backend and are shown as they are.
+      final message = switch (error.statusCode) {
+        400
+            when error.message.trim().isEmpty ||
+                error.message.startsWith('Invalid') =>
+          'Apple did not share an email address. Sign in with your email and password.',
+        401 => 'Apple sign-in failed. Please try again.',
+        403 => 'Your account is deactivated. Contact your administrator.',
+        422 => 'Apple sign-in failed. Please try again.',
+        _ => error.message,
+      };
       throw ApiException(
         statusCode: error.statusCode,
         code: error.code,
         message: message,
       );
     }
+  }
+
+  String? _extractRegistrationCode(String body) {
+    final decoded = _tryDecodeBody(body);
+    if (decoded is! Map<String, dynamic>) return null;
+    final code = decoded['registration_code'];
+    return code is String && code.trim().isNotEmpty ? code.trim() : null;
+  }
+
+  /// Prefill data for the "complete registration" form
+  /// (shared by Google and Apple sign-in).
+  Future<({String email, String name})> fetchSocialRegistrationInfo({
+    required String registrationCode,
+  }) async {
+    final response = await _send(
+      method: 'POST',
+      endpoint: '/auth/google/registration-info',
+      requiresAuth: false,
+      body: {'registration_code': registrationCode},
+      timeout: ApiConstants.loginRequestTimeout,
+    );
+    final decoded = _requireDecodedMap(
+      response.body.trim(),
+      fallbackMessage: 'Invalid registration info response.',
+    );
+    return (
+      email: decoded['email']?.toString().trim() ?? '',
+      name: decoded['name']?.toString().trim() ?? '',
+    );
+  }
+
+  /// Creates the organization for a social sign-in and returns a session.
+  Future<AuthSession> completeSocialRegistration({
+    required String registrationCode,
+    required String organizationName,
+    required String adminName,
+    required String password,
+  }) async {
+    final response = await _send(
+      method: 'POST',
+      endpoint: '/auth/google/complete-registration',
+      requiresAuth: false,
+      body: {
+        'registration_code': registrationCode,
+        'organization_name': organizationName,
+        'admin_name': adminName,
+        'password': password,
+        'business_type': null,
+        'gst_number': null,
+        'pan_number': null,
+        'address': null,
+        'phone': null,
+        'financial_year': null,
+        'logo_url': null,
+      },
+      timeout: ApiConstants.loginRequestTimeout,
+    );
+    return _saveLoginResponse(response);
   }
 
   Future<AuthSession> _saveLoginResponse(http.Response response) async {
@@ -4472,9 +4549,11 @@ class ApiService {
     try {
       final decoded = jsonDecode(body);
       if (decoded is Map<String, dynamic>) {
+        final detail = decoded['detail'];
         final candidates = [
           decoded['message'],
-          decoded['detail'],
+          if (detail is Map) detail['message'],
+          detail,
           decoded['error'],
         ];
         for (final candidate in candidates) {

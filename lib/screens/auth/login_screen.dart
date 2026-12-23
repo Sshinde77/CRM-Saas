@@ -8,10 +8,12 @@ import '../../constants/app_colors.dart';
 import '../../models/auth_models.dart';
 import '../../providers/api_provider.dart';
 import '../../services/api_service.dart';
+import 'package:sign_in_with_apple/sign_in_with_apple.dart';
 import '../../services/apple_auth_service.dart';
 import '../../services/google_auth_service.dart';
 import '../../services/push_notification_service.dart';
 import '../shared/role_home_screen.dart';
+import 'complete_registration_screen.dart';
 import 'register_screen.dart';
 import 'phone_otp_screen.dart';
 
@@ -218,9 +220,7 @@ class _LoginScreenState extends State<LoginScreen> {
           action: error is ApiException && error.code == 'registration_required'
               ? SnackBarAction(
                   label: 'Register',
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => const RegisterScreen()),
-                  ),
+                  onPressed: () => _openRegistration(error),
                 )
               : null,
         ),
@@ -248,6 +248,12 @@ class _LoginScreenState extends State<LoginScreen> {
       _finishSignIn(apiProvider, session);
     } catch (error) {
       if (!mounted) return;
+      if (error is ApiException &&
+          error.code == 'registration_required' &&
+          (error.registrationCode ?? '').isNotEmpty) {
+        _openRegistration(error);
+        return;
+      }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -260,6 +266,17 @@ class _LoginScreenState extends State<LoginScreen> {
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
+  }
+
+  void _openRegistration(ApiException error) {
+    final code = error.registrationCode;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => code == null || code.isEmpty
+            ? const RegisterScreen()
+            : CompleteRegistrationScreen(registrationCode: code),
+      ),
+    );
   }
 
   void _finishSignIn(ApiProvider apiProvider, AuthSession session) {
@@ -814,39 +831,14 @@ class _AppleSignInButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Semantics(
-      label: 'Sign in with Apple',
-      button: true,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(20),
-        child: AnimatedOpacity(
-          duration: const Duration(milliseconds: 120),
-          opacity: onTap == null ? 0.55 : 1.0,
-          child: Container(
-            height: 52,
-            decoration: BoxDecoration(
-              color: Colors.black,
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: const Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(Icons.apple, color: Colors.white, size: 24),
-                SizedBox(width: 10),
-                Text(
-                  'Sign in with Apple',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: 0.1,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
+    // Apple's own button: App Review checks that it follows their design.
+    return Opacity(
+      opacity: onTap == null ? 0.55 : 1.0,
+      child: SignInWithAppleButton(
+        text: 'Sign in with Apple',
+        height: 52,
+        borderRadius: const BorderRadius.all(Radius.circular(20)),
+        onPressed: onTap ?? () {},
       ),
     );
   }
