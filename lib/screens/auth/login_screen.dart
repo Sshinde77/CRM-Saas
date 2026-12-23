@@ -13,7 +13,6 @@ import '../../services/apple_auth_service.dart';
 import '../../services/google_auth_service.dart';
 import '../../services/push_notification_service.dart';
 import '../shared/role_home_screen.dart';
-import 'complete_registration_screen.dart';
 import 'register_screen.dart';
 import 'phone_otp_screen.dart';
 
@@ -220,7 +219,9 @@ class _LoginScreenState extends State<LoginScreen> {
           action: error is ApiException && error.code == 'registration_required'
               ? SnackBarAction(
                   label: 'Register',
-                  onPressed: () => _openRegistration(error),
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const RegisterScreen()),
+                  ),
                 )
               : null,
         ),
@@ -248,12 +249,6 @@ class _LoginScreenState extends State<LoginScreen> {
       _finishSignIn(apiProvider, session);
     } catch (error) {
       if (!mounted) return;
-      if (error is ApiException &&
-          error.code == 'registration_required' &&
-          (error.registrationCode ?? '').isNotEmpty) {
-        _openRegistration(error);
-        return;
-      }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -266,17 +261,6 @@ class _LoginScreenState extends State<LoginScreen> {
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
-  }
-
-  void _openRegistration(ApiException error) {
-    final code = error.registrationCode;
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => code == null || code.isEmpty
-            ? const RegisterScreen()
-            : CompleteRegistrationScreen(registrationCode: code),
-      ),
-    );
   }
 
   void _finishSignIn(ApiProvider apiProvider, AuthSession session) {

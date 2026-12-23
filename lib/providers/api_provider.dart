@@ -108,37 +108,6 @@ class ApiProvider extends ChangeNotifier {
     }
   }
 
-  Future<({String email, String name})> fetchSocialRegistrationInfo({
-    required String registrationCode,
-  }) => _apiService.fetchSocialRegistrationInfo(
-    registrationCode: registrationCode,
-  );
-
-  Future<AuthSession> completeSocialRegistration({
-    required String registrationCode,
-    required String organizationName,
-    required String adminName,
-    required String password,
-  }) async {
-    _setLoading(true);
-    _errorMessage = null;
-    try {
-      final session = await _apiService.completeSocialRegistration(
-        registrationCode: registrationCode,
-        organizationName: organizationName,
-        adminName: adminName,
-        password: password,
-      );
-      return await _completeLogin(session);
-    } catch (error) {
-      _errorMessage = error.toString();
-      notifyListeners();
-      rethrow;
-    } finally {
-      _setLoading(false);
-    }
-  }
-
   Future<({String detail, int resendAfter})> sendPhoneOtp({
     required String phone,
   }) async {

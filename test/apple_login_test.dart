@@ -59,7 +59,7 @@ void main() {
     expect(session.accessToken, 'a');
   });
 
-  test('registration_required carries the registration code', () async {
+  test('registration_required never registers, it asks for an admin', () async {
     final error = await _failure(
       _service(
         (_) => http.Response(
@@ -72,7 +72,8 @@ void main() {
       ),
     );
     expect(error.code, 'registration_required');
-    expect(error.registrationCode, 'code-123');
+    expect(error.message, contains('Contact your administrator'));
+    expect(ApiService.accessToken, isNull);
   });
 
   test('401, 403 and 409 map to the documented messages', () async {
@@ -110,29 +111,5 @@ void main() {
       ),
     );
     expect(conflict.message, 'Linked to a different Apple ID.');
-  });
-
-  test('complete registration posts the code and returns a session', () async {
-    final service = _service((request) {
-      expect(request.url.path, '/auth/google/complete-registration');
-      final body = jsonDecode(request.body) as Map<String, dynamic>;
-      expect(body['registration_code'], 'code-123');
-      expect(body['organization_name'], 'Acme');
-      expect(body['admin_name'], 'Asha');
-      return http.Response(
-        jsonEncode({
-          'user': {'id': 'u1', 'system_role': 'admin'},
-          'tokens': {'access_token': 'a', 'refresh_token': 'r'},
-        }),
-        201,
-      );
-    });
-    final session = await service.completeSocialRegistration(
-      registrationCode: 'code-123',
-      organizationName: 'Acme',
-      adminName: 'Asha',
-      password: 'abcd1234',
-    );
-    expect(session.accessToken, 'a');
   });
 }

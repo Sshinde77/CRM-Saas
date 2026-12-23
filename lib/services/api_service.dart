@@ -30,15 +30,7 @@ class ApiException implements Exception {
   final String message;
   final String? code;
 
-  /// One-time code returned when a social sign-in has no CRM account yet.
-  final String? registrationCode;
-
-  const ApiException({
-    this.statusCode,
-    required this.message,
-    this.code,
-    this.registrationCode,
-  });
+  const ApiException({this.statusCode, required this.message, this.code});
 
   @override
   String toString() => message;
@@ -346,11 +338,7 @@ class ApiService {
         timeout: ApiConstants.loginRequestTimeout,
       );
       if (_extractErrorCode(response.body) == 'registration_required') {
-        throw ApiException(
-          code: 'registration_required',
-          message: '',
-          registrationCode: _extractRegistrationCode(response.body),
-        );
+        throw const ApiException(code: 'registration_required', message: '');
       }
       return await _saveLoginResponse(response);
     } on ApiException catch (error) {
@@ -369,7 +357,6 @@ class ApiService {
         statusCode: error.statusCode,
         code: error.code,
         message: message,
-        registrationCode: error.registrationCode,
       );
     }
   }
@@ -402,15 +389,17 @@ class ApiService {
         timeout: ApiConstants.loginRequestTimeout,
       );
       if (_extractErrorCode(response.body) == 'registration_required') {
-        throw ApiException(
-          code: 'registration_required',
-          message: '',
-          registrationCode: _extractRegistrationCode(response.body),
-        );
+        throw const ApiException(code: 'registration_required', message: '');
       }
       return await _saveLoginResponse(response);
     } on ApiException catch (error) {
-      if (error.code == 'registration_required') rethrow;
+      if (error.code == 'registration_required') {
+        throw const ApiException(
+          code: 'registration_required',
+          message:
+              'No CRM account is linked to this Apple ID. Contact your administrator.',
+        );
+      }
       // 409 and 503 messages come from the backend and are shown as they are.
       final message = switch (error.statusCode) {
         400
@@ -428,64 +417,6 @@ class ApiService {
         message: message,
       );
     }
-  }
-
-  String? _extractRegistrationCode(String body) {
-    final decoded = _tryDecodeBody(body);
-    if (decoded is! Map<String, dynamic>) return null;
-    final code = decoded['registration_code'];
-    return code is String && code.trim().isNotEmpty ? code.trim() : null;
-  }
-
-  /// Prefill data for the "complete registration" form
-  /// (shared by Google and Apple sign-in).
-  Future<({String email, String name})> fetchSocialRegistrationInfo({
-    required String registrationCode,
-  }) async {
-    final response = await _send(
-      method: 'POST',
-      endpoint: '/auth/google/registration-info',
-      requiresAuth: false,
-      body: {'registration_code': registrationCode},
-      timeout: ApiConstants.loginRequestTimeout,
-    );
-    final decoded = _requireDecodedMap(
-      response.body.trim(),
-      fallbackMessage: 'Invalid registration info response.',
-    );
-    return (
-      email: decoded['email']?.toString().trim() ?? '',
-      name: decoded['name']?.toString().trim() ?? '',
-    );
-  }
-
-  /// Creates the organization for a social sign-in and returns a session.
-  Future<AuthSession> completeSocialRegistration({
-    required String registrationCode,
-    required String organizationName,
-    required String adminName,
-    required String password,
-  }) async {
-    final response = await _send(
-      method: 'POST',
-      endpoint: '/auth/google/complete-registration',
-      requiresAuth: false,
-      body: {
-        'registration_code': registrationCode,
-        'organization_name': organizationName,
-        'admin_name': adminName,
-        'password': password,
-        'business_type': null,
-        'gst_number': null,
-        'pan_number': null,
-        'address': null,
-        'phone': null,
-        'financial_year': null,
-        'logo_url': null,
-      },
-      timeout: ApiConstants.loginRequestTimeout,
-    );
-    return _saveLoginResponse(response);
   }
 
   Future<AuthSession> _saveLoginResponse(http.Response response) async {
