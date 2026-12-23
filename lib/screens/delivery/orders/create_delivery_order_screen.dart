@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../../../models/list_pagination.dart';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -81,7 +82,9 @@ class _CreateDeliveryOrderScreenState extends State<CreateDeliveryOrderScreen> {
 
   void _setProductQuantity(_OrderProduct product, int quantity) {
     final stock = _warehouseStockFor(product);
-    final maximum = stock == null ? quantity : quantity.clamp(0, stock.floor());
+    final maximum = stock == null
+        ? quantity
+        : quantity.clamp(0, stock.floor().clamp(0, 2147483647));
     final value = maximum < 0 ? 0 : maximum;
     setState(() => _quantities[product.id] = value);
     final controller = _quantityControllerFor(product);
@@ -98,7 +101,7 @@ class _CreateDeliveryOrderScreenState extends State<CreateDeliveryOrderScreen> {
     }
     final quantity = int.tryParse(value.trim());
     if (quantity == null || quantity < 0) return;
-    setState(() => _quantities[product.id] = quantity);
+    _setProductQuantity(product, quantity);
   }
 
   @override
@@ -120,6 +123,28 @@ class _CreateDeliveryOrderScreenState extends State<CreateDeliveryOrderScreen> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _load();
       });
+    }
+  }
+
+  List<Map<String, dynamic>> _catalog = [];
+  int _stockSequence = 0;
+  Future<List<Map<String, dynamic>>> _allPages(
+    Future<List<Map<String, dynamic>>> Function(ListPagination) read,
+  ) async {
+    final paging = ListPagination()..pageSize = 100;
+    final rows = <Map<String, dynamic>>[];
+    try {
+      for (int page = 1; page <= paging.totalPages; page++) {
+        paging.page = page;
+        final batch = await read(paging);
+        if (!mounted) return [];
+        if (paging.page != page || (batch.isEmpty && page < paging.totalPages))
+          throw const FormatException('Incomplete list');
+        rows.addAll(batch);
+      }
+      return rows;
+    } finally {
+      paging.dispose();
     }
   }
 
@@ -146,12 +171,42 @@ class _CreateDeliveryOrderScreenState extends State<CreateDeliveryOrderScreen> {
         }
       }),
       _loadSection('Products', () async {
-        final rows = await api.fetchProducts(isActive: true);
-        final products = rows
-            .expand(_OrderProduct.expandJson)
-            .where((p) => p.id.isNotEmpty)
+        final rows = (await _allPages(
+          (page) => api.fetchProducts(isActive: true, pagination: page),
+        )).map((r) => Map<String, dynamic>.of(r)).toList();
+        final missing = rows
+            .where(
+              (row) =>
+                  (row['has_variants'] == true ||
+                      row['hasVariants'] == true ||
+                      (int.tryParse(
+                                '${row['variant_count'] ?? row['variants_count']}',
+                              ) ??
+                              0) >
+                          0) &&
+                  (row['variants'] is! List ||
+                      (row['variants'] as List).isEmpty) &&
+                  row['product_variants'] == null,
+            )
             .toList();
-        if (mounted) setState(() => _products = products);
+        // Only hydrate missing variant detail. Bound concurrency on large catalogues.
+        for (var i = 0; i < missing.length; i += 4) {
+          if (!mounted) return;
+          await Future.wait(
+            missing.skip(i).take(4).map((row) async {
+              final id = _OrderProduct.fromJson(row).id;
+              if (id.isEmpty) return;
+              final details = await api.productForOrder(id);
+              final list = details['variants'] ?? details['product_variants'];
+              if (list is List) row['variants'] = list;
+            }),
+          );
+        }
+        if (mounted)
+          setState(() {
+            _catalog = rows;
+            _products = _OrderProduct.expandRows(rows, []);
+          });
       }),
       _loadSection('Warehouses', () async {
         final rows = await api.fetchWarehouses(isActive: true);
@@ -184,6 +239,7 @@ class _CreateDeliveryOrderScreenState extends State<CreateDeliveryOrderScreen> {
   }
 
   Future<void> _loadStockForWarehouse() async {
+    final seq = ++_stockSequence;
     setState(() {
       _stockLoading = true;
       _stockError = null;
@@ -191,39 +247,37 @@ class _CreateDeliveryOrderScreenState extends State<CreateDeliveryOrderScreen> {
     });
     try {
       final selectedId = _selectedWarehouseId;
-      final rows = await ApiProviderScope.of(context).fetchStockBoard(
-        isActive: true,
-        warehouseId: selectedId == _allWarehousesId ? null : selectedId,
+      final provider = ApiProviderScope.of(context);
+      final rows = await _allPages(
+        (page) => provider.fetchStockBoard(
+          pagination: page,
+          isActive: true,
+          warehouseId: selectedId == _allWarehousesId ? null : selectedId,
+        ),
       );
+      if (!mounted || seq != _stockSequence) return;
       final stockByProductId = <String, double>{};
       for (final row in rows) {
         final productId = _productIdFromStockRow(row);
-        final stock = _stockFromRow(row);
+        final variant = _OrderProduct.variantKey(row);
+        final key = variant.isEmpty ? productId : '$productId::$variant';
+        final stock =
+            _OrderProduct.readStock(row) ??
+            (variant.isEmpty ? _stockFromRow(row) : null);
         if (productId.isNotEmpty && stock != null) {
-          stockByProductId[productId] = stock;
-        }
-        final vRaw = row['variations'] ?? row['variants'];
-        if (productId.isNotEmpty && vRaw is List) {
-          for (final v in vRaw.whereType<Map>()) {
-            final vm = Map<String, dynamic>.from(v);
-            final vid = _text(vm, ['variant_id', 'id', '_id']);
-            final vStock = _OrderProduct.readStock(vm);
-            if (vid.isNotEmpty && vStock != null) {
-              stockByProductId[_OrderProduct.stockKey(productId, vid)] = vStock;
-            }
-          }
-        }
-        final rowVariant = _text(row, ['variant_id', 'variantId']);
-        if (productId.isNotEmpty && rowVariant.isNotEmpty && stock != null) {
-          stockByProductId[_OrderProduct.stockKey(productId, rowVariant)] =
-              stock;
+          stockByProductId[key] = stock;
         }
       }
       if (mounted) {
-        setState(() => _stockByProductId = stockByProductId);
+        setState(() {
+          _stockByProductId = stockByProductId;
+          _products = _OrderProduct.expandRows(_catalog, rows);
+          final keys = _products.map((p) => p.id).toSet();
+          _quantities.removeWhere((key, _) => !keys.contains(key));
+        });
       }
     } catch (error) {
-      if (mounted) {
+      if (mounted && seq == _stockSequence) {
         setState(() {
           _stockByProductId = {};
           _stockError = error is ApiException
@@ -232,7 +286,8 @@ class _CreateDeliveryOrderScreenState extends State<CreateDeliveryOrderScreen> {
         });
       }
     } finally {
-      if (mounted) setState(() => _stockLoading = false);
+      if (mounted && seq == _stockSequence)
+        setState(() => _stockLoading = false);
     }
   }
 
@@ -535,7 +590,15 @@ class _CreateDeliveryOrderScreenState extends State<CreateDeliveryOrderScreen> {
 
     final customer = _customer;
     final selectedItems = _selected;
+    if (_stockLoading) return;
     for (final product in selectedItems) {
+      final stock = _warehouseStockFor(product);
+      if (stock != null && (_quantities[product.id] ?? 0) > stock) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Check stock for ${product.name}.')),
+        );
+        return;
+      }
       if (_priceError(_priceInputs[product.id] ?? product.price.toString()) !=
           null) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -583,6 +646,7 @@ class _CreateDeliveryOrderScreenState extends State<CreateDeliveryOrderScreen> {
                 product,
                 _quantities[product.id]!,
                 _unitPrice(product),
+                _warehouseStockFor(product),
               ),
           ],
           orderDate: _orderDate,
@@ -1763,7 +1827,8 @@ class _PreviewItem {
 
   final double unitPrice;
 
-  _PreviewItem(this.product, this.quantity, this.unitPrice);
+  final double? available;
+  _PreviewItem(this.product, this.quantity, this.unitPrice, this.available);
 }
 
 class _SalesOrderPreviewPage extends StatefulWidget {
@@ -1912,6 +1977,8 @@ class _SalesOrderPreviewPageState extends State<_SalesOrderPreviewPage> {
 
   void _setQuantity(_PreviewItem item, int quantity) {
     if (_createdOrderId != null) return;
+    if (item.available != null && quantity > item.available!)
+      quantity = item.available!.floor();
     if (quantity < 0) quantity = 0;
     setState(() {
       item.quantity = quantity;
@@ -2039,9 +2106,7 @@ class _SalesOrderPreviewPageState extends State<_SalesOrderPreviewPage> {
             'items': [
               for (final item in _items)
                 {
-                  'product_id': item.product.productId,
-                  if (item.product.variantId.isNotEmpty)
-                    'variant_id': item.product.variantId,
+                  ...item.product.identifiers,
                   'quantity': item.quantity,
                   'unit_price': item.unitPrice,
                   'uom': item.product.unit,
@@ -2171,9 +2236,7 @@ class _SalesOrderPreviewPageState extends State<_SalesOrderPreviewPage> {
           'items': [
             for (final item in _items)
               {
-                'product_id': item.product.productId,
-                if (item.product.variantId.isNotEmpty)
-                  'variant_id': item.product.variantId,
+                ...item.product.identifiers,
                 'quantity': item.quantity,
                 'unit_price': item.unitPrice,
                 'uom': item.product.unit,
@@ -2363,12 +2426,12 @@ class _SalesOrderPreviewPageState extends State<_SalesOrderPreviewPage> {
     }
     return rows.whereType<Map>().map((row) {
       final id = row['product_id']?.toString();
-      final vid = row['variant_id']?.toString() ?? '';
       final product = _items
           .where(
             (item) =>
-                item.product.productId == id &&
-                (vid.isEmpty || item.product.variantId == vid),
+                item.product.parentId == id &&
+                (row['variant_id'] == null ||
+                    row['variant_id'].toString() == item.product.variantId),
           )
           .firstOrNull;
       final name = row['product_name']?.toString().trim();
@@ -3264,11 +3327,145 @@ class _OrderProduct {
   final double price;
   final double taxRate;
   final double? stock;
+  String get parentId => id.split('::').first;
+  String get variantId => id.contains('::') ? id.split('::').last : '';
+  Map<String, String> get identifiers => {
+    'product_id': parentId,
+    if (variantId.isNotEmpty) 'variant_id': variantId,
+  };
+  static String variantKey(Map<String, dynamic> row) {
+    final v = row['variant'] ?? row['product_variant'];
+    return _text(
+      row,
+      ['variant_id', 'variantId', 'product_variant_id'],
+      fallback: v is Map<String, dynamic> ? _text(v, ['id', 'variant_id']) : '',
+    );
+  }
 
-  /// Real backend product id. [id] is the unique list key, which becomes
-  /// `productId::variantId` for a variant row.
-  final String productId;
-  final String variantId;
+  static List<_OrderProduct> expandRows(
+    List<Map<String, dynamic>> catalog,
+    List<Map<String, dynamic>> inventory,
+  ) {
+    final products = <String, _OrderProduct>{};
+    final variants = <String, Map<String, Map<String, dynamic>>>{};
+    final aliases = <String, String>{};
+    for (final row in catalog) {
+      final product = _OrderProduct.fromJson(row);
+      if (product.id.isEmpty) continue;
+      aliases[product.id] = product.id;
+      final code = _text(row, ['product_id', 'productId']);
+      if (code.isNotEmpty && variantKey(row).isEmpty)
+        aliases[code] = product.id;
+    }
+    final requiredVariants = <String>{};
+    for (final row in [...catalog, ...inventory]) {
+      final nested = row['product'];
+      final base = nested is Map<String, dynamic> ? nested : row;
+      final ref = _text(row, [
+        'product_id',
+        'productId',
+      ], fallback: _text(base, ['id', '_id', 'product_id']));
+      final parent = aliases[ref] ?? ref;
+      if (parent.isEmpty) continue;
+      final group = variants.putIfAbsent(parent, () => {});
+      if (base['has_variants'] == true ||
+          base['hasVariants'] == true ||
+          (int.tryParse('${base['variant_count'] ?? base['variants_count']}') ??
+                  0) >
+              0)
+        requiredVariants.add(parent);
+      void add(Map<String, dynamic> value, String key) {
+        if (key.isEmpty) return;
+        group[key] = {...?group[key], ...value};
+      }
+
+      final children =
+          row['variants'] ??
+          base['variants'] ??
+          base['product_variants'] ??
+          row['variant_stocks'];
+      if (children is List && children.isNotEmpty) {
+        requiredVariants.add(parent);
+        for (final v in children.whereType<Map<String, dynamic>>()) {
+          final id = _text(v, ['id', '_id'], fallback: variantKey(v));
+          final code = _text(v, ['variant_id', 'variant_code']);
+          final display = code.startsWith('VAR-') ? code : '';
+          add({...v, if (display.isNotEmpty) 'variant_code': display}, id);
+        }
+      }
+      final key = variantKey(row);
+      if (key.isNotEmpty) {
+        final obj = row['variant'] ?? row['product_variant'];
+        add({
+          for (final field in [
+            'variant_name',
+            'variant_sku',
+            'selling_price',
+            'unit_price',
+            'price',
+            'available_quantity',
+            'available_stock',
+            'stock',
+          ])
+            if (row[field] != null) field: row[field],
+          if (obj is Map<String, dynamic>) ...obj,
+        }, key);
+      }
+    }
+    for (final row in catalog) {
+      final p = _OrderProduct.fromJson(row);
+      final id = variantKey(row).isEmpty
+          ? p.id
+          : _text(row, ['product_id', 'productId'], fallback: p.id);
+      if (id.isEmpty) continue;
+      final group = variants[id] ?? {};
+      if (group.isEmpty && !requiredVariants.contains(id)) products[p.id] = p;
+      for (final entry in group.entries) {
+        final v = entry.value;
+        if (v['is_active'] == false || v['status'] == 'inactive') continue;
+        final code = _text(v, ['variant_code', 'code']);
+        final title = _text(v, [
+          'variant_name',
+          'name',
+          'label',
+          'display_name',
+          'title',
+          'value',
+        ], fallback: code.isEmpty ? entry.key : code);
+        final sku = _text(v, ['variant_sku', 'sku', 'SKU'], fallback: code);
+        final price =
+            double.tryParse(
+              _text(v, [
+                'selling_price',
+                'sellingPrice',
+                'price',
+                'unit_price',
+                'mrp',
+              ]),
+            ) ??
+            p.price;
+        final k = '$id::${entry.key}';
+        products[k] = _OrderProduct(
+          k,
+          '${p.name} / $title',
+          [
+            sku,
+            if (code.isNotEmpty && code != sku) code,
+          ].where((t) => t.isNotEmpty).join(' · '),
+          _text(v, ['uom', 'unit'], fallback: p.unit),
+          p.category,
+          productImageUrlFromJson(v) ?? p.image,
+          price,
+          readStock(v),
+          v.keys.any((k) => ['tax', 'tax_rate', 'gst', 'gst_rate'].contains(k))
+              ? readTaxRate(v)
+              : p.taxRate,
+        );
+      }
+    }
+    return products.values.toList();
+  }
+
   const _OrderProduct(
     this.id,
     this.name,
@@ -3278,66 +3475,8 @@ class _OrderProduct {
     this.image,
     this.price,
     this.stock,
-    this.taxRate, {
-    String? productId,
-    this.variantId = '',
-  }) : productId = productId ?? id;
-
-  static String stockKey(String productId, String variantId) =>
-      variantId.isEmpty ? productId : '$productId::$variantId';
-
-  /// One row per variant (variations) when the product has more than one,
-  /// otherwise a single product row.
-  static List<_OrderProduct> expandJson(Map<String, dynamic> json) {
-    final base = _OrderProduct.fromJson(json);
-    final nested = json['product'];
-    final data = nested is Map<String, dynamic> ? {...json, ...nested} : json;
-    final raw = data['variations'] ?? data['variants'];
-    final variations = raw is List
-        ? raw.whereType<Map>().map((m) => Map<String, dynamic>.from(m)).toList()
-        : <Map<String, dynamic>>[];
-    final usable = variations
-        .where((v) => _text(v, ['id', '_id', 'variant_id']).isNotEmpty)
-        .toList();
-    if (usable.length < 2 &&
-        !(usable.length == 1 && _isNamedVariant(usable.first))) {
-      if (usable.length == 1) {
-        return [base._withVariant(usable.first)];
-      }
-      return [base];
-    }
-    return [for (final v in usable) base._withVariant(v)];
-  }
-
-  static bool _isNamedVariant(Map<String, dynamic> v) {
-    final name = _text(v, ['name', 'size', 'title']).toLowerCase();
-    return name.isNotEmpty && name != 'default';
-  }
-
-  _OrderProduct _withVariant(Map<String, dynamic> v) {
-    final vid = _text(v, ['id', '_id', 'variant_id']);
-    final vName = _text(v, ['name', 'size', 'title', 'variant_name']);
-    final showName = vName.isNotEmpty && vName.toLowerCase() != 'default';
-    final vPrice = double.tryParse(
-      _text(v, ['selling_price', 'price', 'sellingPrice', 'unit_price', 'mrp']),
-    );
-    final vStock = readStock(v);
-    final vSku = _text(v, ['sku', 'SKU']);
-    final vImage = productImageUrlFromJson(v);
-    return _OrderProduct(
-      stockKey(productId, vid),
-      showName ? '$name - $vName' : name,
-      vSku.isNotEmpty ? vSku : sku,
-      unit,
-      category,
-      (vImage != null && vImage.isNotEmpty) ? vImage : image,
-      (vPrice != null && vPrice > 0) ? vPrice : price,
-      vStock ?? stock,
-      taxRate,
-      productId: productId,
-      variantId: vid,
-    );
-  }
+    this.taxRate,
+  );
 
   String get availabilityLabel {
     final available = stock;

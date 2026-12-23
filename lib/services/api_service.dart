@@ -143,7 +143,8 @@ class ApiService {
     } catch (_) {
       return null;
     } finally {
-      _inFlightGets.remove(cacheKey);
+      if (identical(_inFlightGets[cacheKey], request))
+        _inFlightGets.remove(cacheKey);
     }
   }
 
@@ -1104,6 +1105,19 @@ class ApiService {
     const candidateKeys = ['orders', 'data', 'items', 'results'];
     const fallbackMessage = 'Invalid delivery partner company orders response.';
 
+    // Same unfiltered tenant order list as the Orders screen. No assignee exclusion.
+    try {
+      return await fetchRawList(
+        pagination: pagination,
+        endpoint: ApiEndpoints.ordersList,
+        queryParameters: queryParameters,
+        candidateKeys: candidateKeys,
+        fallbackMessage: fallbackMessage,
+      );
+    } on ApiException catch (error) {
+      if (![403, 404].contains(error.statusCode)) rethrow;
+      // Delivery-only roles can use their dedicated authorized company list.
+    }
     try {
       return await fetchRawList(
         pagination: pagination,
@@ -2643,6 +2657,24 @@ class ApiService {
     );
   }
 
+  Future<Map<String, dynamic>> productForOrder(String id) async {
+    final response = await _send(
+      method: 'GET',
+      endpoint: '${ApiEndpoints.productsList}/${Uri.encodeComponent(id)}',
+      requiresAuth: true,
+    );
+    final raw = _requireDecodedMap(
+      utf8.decode(response.bodyBytes),
+      fallbackMessage: 'Invalid product details',
+    );
+    final body = raw['data'] is Map<String, dynamic>
+        ? raw['data'] as Map<String, dynamic>
+        : raw;
+    return body['product'] is Map<String, dynamic>
+        ? {...body, ...(body['product'] as Map<String, dynamic>)}
+        : body;
+  }
+
   Future<List<Map<String, dynamic>>> fetchProducts({
     ListPagination? pagination,
     String? search,
@@ -3854,18 +3886,6 @@ class ApiService {
     if (cached != null && now.difference(cached.storedAt) < cacheTtl) {
       return cached.response;
     }
-    if (cached != null && now.difference(cached.storedAt) < _staleResponseTtl) {
-      _refreshCachedGet(
-        cacheKey: cacheKey,
-        method: normalizedMethod,
-        endpoint: endpoint,
-        requiresAuth: requiresAuth,
-        queryParameters: queryParameters,
-        timeout: timeout,
-        retryOnTimeout: retryOnTimeout,
-      );
-      return cached.response;
-    }
     if (cached != null) _responseCache.remove(cacheKey);
 
     final existingRequest = _inFlightGets[cacheKey];
@@ -3889,11 +3909,19 @@ class ApiService {
       }
       return response;
     } finally {
-      _inFlightGets.remove(cacheKey);
+      if (identical(_inFlightGets[cacheKey], request))
+        _inFlightGets.remove(cacheKey);
     }
   }
 
   static Duration _cacheTtlForEndpoint(String endpoint) {
+    if (endpoint.startsWith('/orders') ||
+        endpoint.startsWith('/dashboard') ||
+        endpoint.startsWith('/inventory') ||
+        endpoint.startsWith('/products') ||
+        endpoint.startsWith('/customers') ||
+        endpoint.startsWith('/attendance'))
+      return const Duration(seconds: 3);
     if (endpoint == ApiEndpoints.salesDashboard ||
         endpoint == ApiEndpoints.deliveryDashboard) {
       return _dashboardCacheTtl;
@@ -4042,6 +4070,7 @@ class ApiService {
 
   static void _invalidateResponseCache() {
     _cacheGeneration++;
+    _inFlightGets.clear();
     _responseCache.clear();
   }
 
@@ -4077,46 +4106,14 @@ class ApiService {
     }
     if (dashboardRelated.contains(segment)) domains.add('dashboard');
 
+    if (segment == 'orders') domains.addAll(['inventory', 'products']);
     _cacheGeneration++;
+    _inFlightGets.removeWhere(
+      (key, _) => domains.any((d) => key.contains('/$d')),
+    );
     _responseCache.removeWhere(
       (key, _) => domains.any((d) => key.contains('/$d')),
     );
-  }
-
-  void _refreshCachedGet({
-    required String cacheKey,
-    required String method,
-    required String endpoint,
-    required bool requiresAuth,
-    required Map<String, String>? queryParameters,
-    required Duration? timeout,
-    required bool retryOnTimeout,
-  }) {
-    if (_inFlightGets.containsKey(cacheKey)) return;
-    final requestGeneration = _cacheGeneration;
-    final request = _sendUncached(
-      method: method,
-      endpoint: endpoint,
-      requiresAuth: requiresAuth,
-      queryParameters: queryParameters,
-      timeout: timeout,
-      retryOnTimeout: retryOnTimeout,
-    );
-    _inFlightGets[cacheKey] = request;
-    request
-        .then<void>(
-          (response) {
-            if (requestGeneration == _cacheGeneration) {
-              _storeCachedResponse(cacheKey, response);
-            }
-          },
-          onError: (Object error, StackTrace stackTrace) {
-            if (kDebugMode) {
-              debugPrint('[API CACHE] Background refresh failed: $error');
-            }
-          },
-        )
-        .whenComplete(() => _inFlightGets.remove(cacheKey));
   }
 
   Future<http.Response> _sendMultipart({

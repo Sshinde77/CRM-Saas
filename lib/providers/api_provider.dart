@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../models/delivery_attendance_record.dart';
 
 import '../models/list_pagination.dart';
 
@@ -149,6 +150,7 @@ class ApiProvider extends ChangeNotifier {
     _session = null;
     _authMe = null;
     _currentUser = null;
+    _confirmedShift = null;
     _roles = null;
     late final AuthMeResponse authMe;
     try {
@@ -167,6 +169,7 @@ class ApiProvider extends ChangeNotifier {
       }
       _session = null;
       _currentUser = null;
+      _confirmedShift = null;
       _authMe = null;
       throw const ApiException(
         message: 'This account does not have verified mobile workspace access.',
@@ -694,7 +697,44 @@ class ApiProvider extends ChangeNotifier {
   }
 
   Future<Map<String, dynamic>> checkInAttendance(String type) {
-    return _apiService.checkInAttendance(type);
+    return _saveCheckpoint(type);
+  }
+
+  DeliveryAttendanceRecord? _confirmedShift;
+  bool _writingShift = false;
+  bool get writingShift => _writingShift;
+  DeliveryAttendanceRecord? currentShift(DeliveryAttendanceRecord? row) {
+    final saved = _confirmedShift;
+    if (saved == null || !isSameDate(saved.date, DateTime.now())) return row;
+    if (row == null) return saved;
+    return DeliveryAttendanceRecord(
+      date: row.date,
+      rawStatus: row.rawStatus,
+      officeCheckIn: row.checkIn ?? saved.checkIn,
+      departure: row.departure ?? saved.departure,
+      returnToOffice: row.returnToOffice ?? saved.returnToOffice,
+      finalCheckOut: row.checkOut ?? saved.checkOut,
+    );
+  }
+
+  Future<Map<String, dynamic>> _saveCheckpoint(String type) async {
+    if (_writingShift) throw StateError('Attendance update pending');
+    final session = _session;
+    _writingShift = true;
+    notifyListeners();
+    try {
+      final result = await _apiService.checkInAttendance(type);
+      if (session != _session) return result;
+      final body = result['attendance'] ?? result['record'] ?? result;
+      final record = DeliveryAttendanceRecord.fromJson(
+        body is Map<String, dynamic> ? body : result,
+      );
+      _confirmedShift = currentShift(record);
+      return result;
+    } finally {
+      _writingShift = false;
+      notifyListeners();
+    }
   }
 
   Future<List<Map<String, dynamic>>> fetchMyLeaves({
@@ -908,6 +948,8 @@ class ApiProvider extends ChangeNotifier {
     return _apiService.fetchBrands(search: search);
   }
 
+  Future<Map<String, dynamic>> productForOrder(String id) =>
+      _apiService.productForOrder(id);
   Future<List<Map<String, dynamic>>> fetchProducts({
     ListPagination? pagination,
     String? search,
@@ -1301,6 +1343,7 @@ class ApiProvider extends ChangeNotifier {
     } finally {
       _session = null;
       _currentUser = null;
+      _confirmedShift = null;
       _authMe = null;
       _roles = null;
       try {

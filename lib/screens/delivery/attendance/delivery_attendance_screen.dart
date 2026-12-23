@@ -1,3 +1,4 @@
+import '../../../widgets/live_screen.dart';
 import 'package:flutter/material.dart';
 
 import '../../../models/field_work.dart';
@@ -31,7 +32,12 @@ class DeliveryAttendanceScreen extends StatefulWidget {
       _DeliveryAttendanceScreenState();
 }
 
-class _DeliveryAttendanceScreenState extends State<DeliveryAttendanceScreen> {
+class _DeliveryAttendanceScreenState extends State<DeliveryAttendanceScreen>
+    with LiveScreen {
+  @override
+  bool get visible => widget.active && _busyTypes.isEmpty;
+  @override
+  Future<void> reloadVisible() => _refresh();
   @override
   void didUpdateWidget(covariant DeliveryAttendanceScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -46,8 +52,6 @@ class _DeliveryAttendanceScreenState extends State<DeliveryAttendanceScreen> {
       });
     }
   }
-
-  DeliveryAttendanceRecord? _todayAttendance;
 
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   Future<List<DeliveryAttendanceRecord>>? _future;
@@ -68,7 +72,7 @@ class _DeliveryAttendanceScreenState extends State<DeliveryAttendanceScreen> {
     final rows = await ApiProviderScope.of(context).fetchMyAttendance();
     final records = rows.map(DeliveryAttendanceRecord.fromJson).toList()
       ..sort((a, b) => b.date.compareTo(a.date));
-    _todayAttendance = DeliveryAttendanceRecord.todayFrom(records);
+
     return records;
   }
 
@@ -156,8 +160,9 @@ class _DeliveryAttendanceScreenState extends State<DeliveryAttendanceScreen> {
           future: _future,
           builder: (context, snapshot) {
             final records = snapshot.data ?? const <DeliveryAttendanceRecord>[];
-            final today =
-                _todayAttendance ?? DeliveryAttendanceRecord.todayFrom(records);
+            final today = ApiProviderScope.of(
+              context,
+            ).currentShift(DeliveryAttendanceRecord.todayFrom(records));
             final isLoading =
                 snapshot.connectionState == ConnectionState.waiting &&
                 !snapshot.hasData;
@@ -188,15 +193,33 @@ class _DeliveryAttendanceScreenState extends State<DeliveryAttendanceScreen> {
                           constraints: const BoxConstraints(maxWidth: 820),
                           child: Column(
                             children: [
-                              _CheckpointsCard(
-                                today: today,
-                                error: _markError,
-                                busyTypes: _busyTypes,
-                                onDismissError: () {
-                                  setState(() => _markError = null);
-                                },
-                                onMarkNow: _markNow,
-                              ),
+                              if (ApiProviderScope.of(context).writingShift ||
+                                  (snapshot.connectionState ==
+                                          ConnectionState.waiting &&
+                                      today?.checkIn == null &&
+                                      today?.checkOut == null))
+                                const LinearProgressIndicator()
+                              else if (snapshot.hasError &&
+                                  today?.checkIn == null &&
+                                  today?.checkOut == null)
+                                TextButton(
+                                  onPressed: () async {
+                                    try {
+                                      await _refresh();
+                                    } catch (_) {}
+                                  },
+                                  child: const Text('Retry attendance'),
+                                )
+                              else
+                                _CheckpointsCard(
+                                  today: today,
+                                  error: _markError,
+                                  busyTypes: _busyTypes,
+                                  onDismissError: () {
+                                    setState(() => _markError = null);
+                                  },
+                                  onMarkNow: _markNow,
+                                ),
                               const SizedBox(height: 12),
                               _MonthlyAttendanceSummary(
                                 records: records,
@@ -313,7 +336,10 @@ class _CheckpointsCard extends StatelessWidget {
               ? ListTile(
                   leading: const Icon(Icons.task_alt),
                   title: const Text('Checked out'),
-                  subtitle: Text(formatAttendanceTime(checkOutTime)),
+                  isThreeLine: true,
+                  subtitle: Text(
+                    'Check-In: ${formatAttendanceTime(checkInTime)}\nCheck-Out: ${formatAttendanceTime(checkOutTime)}',
+                  ),
                 )
               : checkInTime == null
               ? _CheckpointActionButton(
@@ -327,47 +353,51 @@ class _CheckpointsCard extends StatelessWidget {
                   onMarkNow: () => onMarkNow(_CheckpointType.officeCheckIn),
                 )
               : _OnDutyStatus(time: formatAttendanceTime(checkInTime)),
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              Expanded(
-                child: _CheckpointActionButton(
-                  checkpoint: _CheckpointType.departure,
-                  label: 'Departure',
-                  time: formatAttendanceTime(departureTime),
-                  recorded: departureTime != null,
-                  busy: busyTypes.contains(_CheckpointType.departure.apiValue),
-                  compact: true,
-                  onMarkNow: () => onMarkNow(_CheckpointType.departure),
-                ),
-              ),
-              const SizedBox(width: 20),
-              Expanded(
-                child: _CheckpointActionButton(
-                  checkpoint: _CheckpointType.returnToOffice,
-                  label: 'Return to Office',
-                  time: formatAttendanceTime(returnTime),
-                  recorded: returnTime != null,
-                  busy: busyTypes.contains(
-                    _CheckpointType.returnToOffice.apiValue,
+          if (checkOutTime == null && checkInTime != null) ...[
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                Expanded(
+                  child: _CheckpointActionButton(
+                    checkpoint: _CheckpointType.departure,
+                    label: 'Departure',
+                    time: formatAttendanceTime(departureTime),
+                    recorded: departureTime != null,
+                    busy: busyTypes.contains(
+                      _CheckpointType.departure.apiValue,
+                    ),
+                    compact: true,
+                    onMarkNow: () => onMarkNow(_CheckpointType.departure),
                   ),
-                  compact: true,
-                  onMarkNow: () => onMarkNow(_CheckpointType.returnToOffice),
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          _CheckpointActionButton(
-            checkpoint: _CheckpointType.finalCheckOut,
-            label: 'Check Out',
-            time: formatAttendanceTime(checkOutTime),
-            recorded: checkOutTime != null,
-            busy: busyTypes.contains(_CheckpointType.finalCheckOut.apiValue),
-            emphasisColor: AppColors.deliveryRed,
-            emphasisSoftColor: const Color(0xFFFFF1F1),
-            onMarkNow: () => onMarkNow(_CheckpointType.finalCheckOut),
-          ),
+                const SizedBox(width: 20),
+                Expanded(
+                  child: _CheckpointActionButton(
+                    checkpoint: _CheckpointType.returnToOffice,
+                    label: 'Return to Office',
+                    time: formatAttendanceTime(returnTime),
+                    recorded: returnTime != null,
+                    busy: busyTypes.contains(
+                      _CheckpointType.returnToOffice.apiValue,
+                    ),
+                    compact: true,
+                    onMarkNow: () => onMarkNow(_CheckpointType.returnToOffice),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            _CheckpointActionButton(
+              checkpoint: _CheckpointType.finalCheckOut,
+              label: 'Check Out',
+              time: formatAttendanceTime(checkOutTime),
+              recorded: checkOutTime != null,
+              busy: busyTypes.contains(_CheckpointType.finalCheckOut.apiValue),
+              emphasisColor: AppColors.deliveryRed,
+              emphasisSoftColor: const Color(0xFFFFF1F1),
+              onMarkNow: () => onMarkNow(_CheckpointType.finalCheckOut),
+            ),
+          ],
         ],
       ),
     );

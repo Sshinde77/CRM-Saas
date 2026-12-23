@@ -801,10 +801,14 @@ class _CreateDeliveryCustomerScreenState
           enabled: !_saving,
           minLines: lines,
           maxLines: lines,
-          keyboardType: keyboard,
+          keyboardType:
+              keyboard ??
+              (lines > 1 ? TextInputType.multiline : TextInputType.text),
           inputFormatters: formatters,
           textCapitalization: capitalization,
-          textInputAction: TextInputAction.next,
+          textInputAction: lines > 1
+              ? TextInputAction.newline
+              : TextInputAction.next,
           decoration: _decoration(hint, fieldKey: fieldKey),
           validator: validator ?? (required ? _required : null),
           onChanged: (_) {

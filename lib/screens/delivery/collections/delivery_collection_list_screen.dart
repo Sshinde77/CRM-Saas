@@ -1,3 +1,4 @@
+import '../../../widgets/live_screen.dart';
 import '../../../models/list_pagination.dart';
 import '../../../widgets/list_pagination_bar.dart';
 
@@ -41,7 +42,12 @@ class DeliveryCollectionListScreen extends StatefulWidget {
 }
 
 class _DeliveryCollectionListScreenState
-    extends State<DeliveryCollectionListScreen> {
+    extends State<DeliveryCollectionListScreen>
+    with LiveScreen {
+  @override
+  bool get visible => widget.active;
+  @override
+  Future<void> reloadVisible() => _refresh();
   @override
   void didUpdateWidget(covariant DeliveryCollectionListScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -190,8 +196,9 @@ class _DeliveryCollectionListScreenState
 
   @override
   Widget build(BuildContext context) {
-    final textScaler = MediaQuery.textScalerOf(context)
-        .clamp(minScaleFactor: 0.9, maxScaleFactor: 1.2);
+    final textScaler = MediaQuery.textScalerOf(
+      context,
+    ).clamp(minScaleFactor: 0.9, maxScaleFactor: 1.2);
 
     return MediaQuery(
       data: MediaQuery.of(context).copyWith(textScaler: textScaler),

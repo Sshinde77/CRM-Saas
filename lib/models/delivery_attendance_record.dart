@@ -158,7 +158,7 @@ DateTime? _parseDateTime(String value, DateTime fallbackDate) {
   if (parsed != null) return parsed;
 
   final match = RegExp(
-    r'^(\d{1,2}):(\d{2})(?:\s*([AaPp][Mm]))?$',
+    r'^(\d{1,2}):(\d{2})(?::[0-5]\d(?:\.\d+)?)?(?:\s*([AaPp][Mm]))?$',
   ).firstMatch(text);
   if (match == null) return null;
 

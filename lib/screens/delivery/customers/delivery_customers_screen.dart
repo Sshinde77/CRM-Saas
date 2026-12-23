@@ -1,3 +1,4 @@
+import '../../../widgets/live_screen.dart';
 import '../../../models/list_pagination.dart';
 import '../../../widgets/list_pagination_bar.dart';
 import 'package:flutter/material.dart';
@@ -29,7 +30,12 @@ class DeliveryCustomersScreen extends StatefulWidget {
       _DeliveryCustomersScreenState();
 }
 
-class _DeliveryCustomersScreenState extends State<DeliveryCustomersScreen> {
+class _DeliveryCustomersScreenState extends State<DeliveryCustomersScreen>
+    with LiveScreen {
+  @override
+  bool get visible => !_loading;
+  @override
+  Future<void> reloadVisible() => _loadCustomers();
   final _pagination = ListPagination();
   int _listRequest = 0;
   Future<void> _changeListPage() async {

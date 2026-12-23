@@ -29,7 +29,7 @@ class ApiConstants {
 
   static const Map<String, String> defaultHeaders = {
     acceptHeader: jsonMimeType,
-    contentTypeHeader: jsonMimeType,
+    contentTypeHeader: 'application/json; charset=utf-8',
   };
 
   static Map<String, String> authorizedHeaders(String token) {

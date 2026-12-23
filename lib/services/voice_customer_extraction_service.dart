@@ -63,6 +63,16 @@ class VoiceFieldExtractor {
   static const defaultFieldTriggers = <String, List<String>>{
     // ── Shop / business name ──────────────────────────────────────────────
     'shopName': [
+      'షాప్ పేరు',
+      'దుకాణం పేరు',
+      'షాపు పేరు',
+      'కంపెనీ పేరు',
+      'దుకాణం',
+      'दुकान का नाम',
+      'दुकान',
+      'கடை பெயர்',
+      'ಅಂಗಡಿ ಹೆಸರು',
+      'കടയുടെ പേര്',
       'shop name',
       'shop naam',
       'dukaan ka naam',
@@ -94,6 +104,13 @@ class VoiceFieldExtractor {
 
     // ── Contact / owner name ──────────────────────────────────────────────
     'contactPerson': [
+      'కాంటాక్ట్ పర్సన్',
+      'యజమాని పేరు',
+      'వ్యక్తి పేరు',
+      'సంప్రదింపు పేరు',
+      'संपर्क व्यक्ति',
+      'मालिक का नाम',
+      'தொடர்பு நபர்',
       'contact person',
       'contact naam',
       'contact name',
@@ -114,6 +131,17 @@ class VoiceFieldExtractor {
 
     // ── Mobile / phone ────────────────────────────────────────────────────
     'mobileNumber': [
+      'మొబైల్ నంబర్',
+      'మొబైల్',
+      'ఫోన్ నెంబర్',
+      'ఫోన్ నంబర్',
+      'ఫోన్',
+      'मोबाइल नंबर',
+      'मोबाइल',
+      'फोन',
+      'தொலைபேசி',
+      'ಮೊಬೈಲ್',
+      'മൊബൈൽ',
       'mobile number',
       'mobile no',
       'mobile num',
@@ -167,6 +195,12 @@ class VoiceFieldExtractor {
 
     // ── Address ───────────────────────────────────────────────────────────
     'address': [
+      'చిరునామా',
+      'అడ్రస్',
+      'पता',
+      'முகவரி',
+      'ವಿಳಾಸ',
+      'വിലാസം',
       'shop address',
       'dukaan ka pata',
       'dukan ka pata',
@@ -191,6 +225,13 @@ class VoiceFieldExtractor {
 
     // ── City ──────────────────────────────────────────────────────────────
     'city': [
+      'నగరం',
+      'సిటీ',
+      'పట్టణం',
+      'शहर',
+      'நகரம்',
+      'ನಗರ',
+      'നഗരം',
       'city name',
       'shehar ka naam',
       'shahar ka naam',
@@ -208,6 +249,15 @@ class VoiceFieldExtractor {
 
     // ── Pincode ───────────────────────────────────────────────────────────
     'pincode': [
+      'పిన్ కోడ్',
+      'పిన్\u200cకోడ్',
+      'పిన్ కోడు',
+      'పిన్కోడ్',
+      'पिन कोड',
+      'पिनकोड',
+      'அஞ்சல் குறியீடு',
+      'ಪಿನ್ ಕೋಡ್',
+      'പിൻ കോഡ്',
       'pin code',
       'pincode',
       'pin number',
@@ -275,6 +325,7 @@ class VoiceFieldExtractor {
     );
   }
 
+  static final _word = RegExp(r'[\p{L}\p{M}\p{N}]', unicode: true);
   List<_TriggerMatch> _findTriggerMatches(String text) {
     final all = <_TriggerMatch>[];
     fieldTriggers.forEach((field, triggers) {
@@ -284,13 +335,15 @@ class VoiceFieldExtractor {
           return len == 0 ? a.compareTo(b) : len;
         });
       for (final trigger in sorted) {
-        final pattern = RegExp(
-          r'(^|[^a-z0-9])(' + RegExp.escape(trigger) + r')(?=$|[^a-z0-9])',
-        );
-        for (final match in pattern.allMatches(text)) {
-          final prefix = match.group(1) ?? '';
-          final start = match.start + prefix.length;
-          all.add(_TriggerMatch(field, start, start + trigger.length));
+        if (trigger.isEmpty) continue;
+        var at = text.indexOf(trigger);
+        while (at >= 0) {
+          final end = at + trigger.length;
+          if ((at == 0 || !_word.hasMatch(text[at - 1])) &&
+              (end == text.length || !_word.hasMatch(text[end]))) {
+            all.add(_TriggerMatch(field, at, end));
+          }
+          at = text.indexOf(trigger, end);
         }
       }
     });
@@ -321,7 +374,6 @@ class VoiceFieldExtractor {
     text = _indicToAsciiDigits(text);
 
     text = text.toLowerCase();
-
     // Collapse spaced-out digit strings like "9 8 7 6 5 4 3 2 1 0" → "9876543210"
     text = text.replaceAllMapped(
       RegExp(r'(?<!\d)(\d)(\s+\d)+(?!\d)'),
@@ -381,7 +433,7 @@ class VoiceFieldExtractor {
       0x0966, // Devanagari ०–९
       0x0AE6, // Gujarati ૦–૯
       0x09E6, // Bengali ০–৯
-      0x0966, // Devanagari (already listed, harmless duplicate)
+      0x0660, 0x06F0, 0xFF10,
       0x0C66, // Telugu ౦–౯
       0x0CE6, // Kannada ೦–೯
       0x0B66, // Odia ୦–୯
@@ -409,7 +461,7 @@ class VoiceFieldExtractor {
     return value
         .replaceFirst(
           RegExp(
-            r'^(is|hai|he|hain|ka|ki|ke|toh|to|bhi|se|mein|me|ko|aur|and|wala|wali|hoga|tha|hain|:|,|-|=|\s)+',
+            r'^(?:(?:is|hai|he|hain|ka|ki|ke|toh|to|bhi|se|mein|me|ko|aur|and|wala|wali|hoga|tha|है)(?=\s|$)|[:,=\s-])+',
           ),
           '',
         )
@@ -532,6 +584,26 @@ class VoiceFieldExtractor {
   /// Handles English, Hindi, Gujarati, Marathi, and common Hinglish variants.
   String _wordsToDigits(String value) {
     const map = <String, String>{
+      'शून्य': '0',
+      'एक': '1',
+      'दो': '2',
+      'तीन': '3',
+      'चार': '4',
+      'पांच': '5',
+      'छह': '6',
+      'सात': '7',
+      'आठ': '8',
+      'नौ': '9',
+      'సున్నా': '0',
+      'ఒకటి': '1',
+      'రెండు': '2',
+      'మూడు': '3',
+      'నాలుగు': '4',
+      'ఐదు': '5',
+      'ఆరు': '6',
+      'ఏడు': '7',
+      'ఎనిమిది': '8',
+      'తొమ్మిది': '9',
       // ── zero ──
       'zero': '0', 'oh': '0', 'o': '0',
       'shunya': '0', 'sunna': '0', 'sifar': '0',

@@ -1,3 +1,5 @@
+import '../../../models/list_pagination.dart';
+import '../../../widgets/live_screen.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
@@ -9,7 +11,7 @@ import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/app_text_styles.dart';
 import '../../../models/delivery_schedule.dart';
 import '../../../providers/api_provider.dart';
-import '../../../services/api_service.dart';
+import '../../../models/delivery_attendance_record.dart';
 import '../../../routes/app_router.dart';
 import '../../../widgets/delivery/delivery_partner_sidebar.dart';
 import '../../../widgets/delivery/delivery_top_bar.dart';
@@ -30,7 +32,12 @@ class DeliveryDashboardScreen extends StatefulWidget {
       _DeliveryDashboardScreenState();
 }
 
-class _DeliveryDashboardScreenState extends State<DeliveryDashboardScreen> {
+class _DeliveryDashboardScreenState extends State<DeliveryDashboardScreen>
+    with LiveScreen {
+  @override
+  bool get visible => widget.active && !_isCheckingIn;
+  @override
+  Future<void> reloadVisible() => _refresh();
   @override
   void didUpdateWidget(covariant DeliveryDashboardScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -45,12 +52,6 @@ class _DeliveryDashboardScreenState extends State<DeliveryDashboardScreen> {
       });
     }
   }
-
-  static const Duration _dashboardCacheTtl = Duration(minutes: 5);
-  static Future<_DashboardData>? _cachedDashboardFuture;
-  static DateTime? _cachedDashboardAt;
-  static String? _cachedSessionKey;
-  static String? _cachedPeriod;
 
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   late Future<_DashboardData> _dashboardFuture;
@@ -67,31 +68,25 @@ class _DeliveryDashboardScreenState extends State<DeliveryDashboardScreen> {
     }
   }
 
-  String get _sessionCacheKey => ApiService.accessToken ?? 'anonymous';
-
-  Future<_DashboardData> _getDashboardFuture({bool force = false}) {
-    final now = DateTime.now();
-    final cacheIsValid =
-        !force &&
-        _cachedDashboardFuture != null &&
-        _cachedDashboardAt != null &&
-        _cachedSessionKey == _sessionCacheKey &&
-        _cachedPeriod == _selectedPeriod &&
-        now.difference(_cachedDashboardAt!) < _dashboardCacheTtl;
-
-    if (cacheIsValid) return _cachedDashboardFuture!;
-
-    final request = _loadDashboard();
-    _cachedDashboardFuture = request;
-    _cachedDashboardAt = now;
-    _cachedSessionKey = _sessionCacheKey;
-    _cachedPeriod = _selectedPeriod;
-    return request;
-  }
+  Future<_DashboardData> _getDashboardFuture({bool force = false}) =>
+      _loadDashboard();
 
   Future<_DashboardData> _loadDashboard() async {
     final provider = ApiProviderScope.of(context);
     bool verified = true;
+    Future<int?> orderCount() async {
+      final page = ListPagination()..pageSize = 1;
+      try {
+        await provider.fetchDeliveryPartnerCompanyOrders(pagination: page);
+        return page.total;
+      } catch (_) {
+        return null;
+      } finally {
+        page.dispose();
+      }
+    }
+
+    final total = orderCount();
     final results = await Future.wait([
       provider.fetchDeliveryDashboard(period: _selectedPeriod),
       provider.fetchMyAttendance().catchError((_) {
@@ -113,27 +108,22 @@ class _DeliveryDashboardScreenState extends State<DeliveryDashboardScreen> {
       (json['summary'] as Map?)?.cast<String, dynamic>() ?? const {},
     );
 
-    final todayStr = _todayDateString();
-    final todayRecord = attendanceList.where((record) {
-      final date = record['date']?.toString() ?? '';
-      return date == todayStr;
-    }).firstOrNull;
-
-    _AttendanceRecord? todayAttendance;
-    if (todayRecord != null) {
-      final checkInRaw =
-          (todayRecord['office_check_in'] ?? todayRecord['check_in'])
-              ?.toString();
-      if (checkInRaw != null && DateTime.tryParse(checkInRaw) == null)
-        verified = false;
-      todayAttendance = _AttendanceRecord(
-        date: DateTime.tryParse(todayRecord['date']?.toString() ?? ''),
-        checkIn: checkInRaw != null ? DateTime.tryParse(checkInRaw) : null,
-      );
-    }
+    final record = provider.currentShift(
+      DeliveryAttendanceRecord.todayFrom(
+        attendanceList.map(DeliveryAttendanceRecord.fromJson).toList(),
+      ),
+    );
+    final todayAttendance = record == null
+        ? null
+        : _AttendanceRecord(
+            date: record.date,
+            checkIn: record.checkIn?.toLocal(),
+            checkOut: record.checkOut?.toLocal(),
+          );
 
     return _DashboardData(
       attendanceVerified: verified,
+      companyCount: total,
       userName: currentUser?.name ?? 'Partner',
       profilePhoto: currentUser?.profilePhoto,
       summary: summary,
@@ -142,14 +132,6 @@ class _DeliveryDashboardScreenState extends State<DeliveryDashboardScreen> {
       vehicleStock: _VehicleStockSession.fromJson(vehicle),
       todayAttendance: todayAttendance,
     );
-  }
-
-  String _todayDateString() {
-    final now = DateTime.now();
-    final y = now.year.toString();
-    final m = now.month.toString().padLeft(2, '0');
-    final d = now.day.toString().padLeft(2, '0');
-    return '$y-$m-$d';
   }
 
   Future<void> _refresh() async {
@@ -264,9 +246,9 @@ class _DeliveryDashboardScreenState extends State<DeliveryDashboardScreen> {
                       leadingIcon: Icons.menu_rounded,
                       onLeadingTap: () =>
                           _scaffoldKey.currentState?.openDrawer(),
-                      onNotificationTap: () =>
-                          Navigator.of(context)
-                              .pushNamed(AppRoutes.notifications),
+                      onNotificationTap: () => Navigator.of(
+                        context,
+                      ).pushNamed(AppRoutes.notifications),
                     ),
                   ),
                   SliverToBoxAdapter(
@@ -719,7 +701,10 @@ class _HeroSummaryCard extends StatelessWidget {
                                       title: !data.attendanceVerified
                                           ? 'Attendance unavailable'
                                           : data.isCheckedIn
-                                          ? 'Checked In Today'
+                                          ? (data.todayAttendance?.checkOut ==
+                                                    null
+                                                ? 'On Duty'
+                                                : 'Checked out')
                                           : 'Not checked in',
                                       value: data.attendanceVerified
                                           ? data.checkInText
@@ -1006,7 +991,7 @@ class _StatsGrid extends StatelessWidget {
     final stats = [
       _StatInfo(
         icon: Icons.receipt_long_outlined,
-        value: data.totalOrdersCompany,
+        value: data.companyCount,
         label: 'Total Orders (Company)',
         color: AppColors.deliveryKpiMintIcon,
         background: AppColors.deliveryKpiMintBg,
@@ -1134,14 +1119,24 @@ class _StatCard extends StatelessWidget {
         color: AppColors.deliveryDashboardText,
       ),
     );
-    final value = Text(
-      info.value.toString(),
+    Widget number(String amount) => Text(
+      amount,
       style: AppTextStyles.importantNumber.copyWith(
         fontSize: 18,
         color: AppColors.deliveryDashboardText,
       ),
     );
 
+    final metric = info.value;
+    final value = metric is Future<int?>
+        ? FutureBuilder<int?>(
+            future: metric,
+            builder: (_, snap) => number(
+              snap.data?.toString() ??
+                  (snap.connectionState == ConnectionState.waiting ? '…' : '—'),
+            ),
+          )
+        : number(metric?.toString() ?? '—');
     return _SurfaceCard(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
       child: Row(
@@ -1959,6 +1954,7 @@ class _DashboardData {
   final bool attendanceVerified;
   const _DashboardData({
     this.attendanceVerified = false,
+    this.companyCount,
     required this.userName,
     required this.profilePhoto,
     required this.summary,
@@ -1987,7 +1983,7 @@ class _DashboardData {
 
   int get deliveriesToday => summary.deliveries;
 
-  int get totalOrdersCompany => summary.deliveries;
+  final Future<int?>? companyCount;
 
   int get assignedOrders => openDeliveriesCount;
 
@@ -2058,10 +2054,11 @@ class _DashboardData {
   int get inTransit =>
       deliveries.where((delivery) => delivery.status == 'in_transit').length;
 
-  bool get isCheckedIn => todayAttendance?.checkIn != null;
+  bool get isCheckedIn =>
+      todayAttendance?.checkIn != null || todayAttendance?.checkOut != null;
 
   String get checkInText {
-    final checkIn = todayAttendance?.checkIn;
+    final checkIn = todayAttendance?.checkOut ?? todayAttendance?.checkIn;
     if (checkIn == null) return 'Pending';
     final hour = checkIn.hour > 12
         ? checkIn.hour - 12
@@ -2319,14 +2316,18 @@ class _StockLine {
 
 class _AttendanceRecord {
   final DateTime? date;
-  final DateTime? checkIn;
+  final DateTime? checkIn, checkOut;
 
-  const _AttendanceRecord({required this.date, required this.checkIn});
+  const _AttendanceRecord({
+    required this.date,
+    required this.checkIn,
+    this.checkOut,
+  });
 }
 
 class _StatInfo {
   final IconData icon;
-  final int value;
+  final Object? value;
   final String label;
   final Color color;
   final Color background;

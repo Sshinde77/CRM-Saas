@@ -1,4 +1,5 @@
-﻿import 'package:flutter/material.dart';
+import 'widgets/live_screen.dart';
+import 'package:flutter/material.dart';
 
 import 'screens/auth/login_screen.dart';
 import 'core/roles/app_role.dart';
@@ -53,6 +54,7 @@ class _BeassuiteAppState extends State<BeassuiteApp> {
     return ApiProviderScope(
       notifier: _apiProvider,
       child: MaterialApp(
+        navigatorObservers: [appPages],
         debugShowCheckedModeBanner: false,
         title: 'Beassuite',
         theme: AppTheme.lightTheme,

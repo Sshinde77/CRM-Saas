@@ -91,7 +91,7 @@ class VoiceInputSheet extends StatefulWidget {
       minimumLength ??
       switch (useCase) {
         VoiceInputUseCase.search => 2,
-        VoiceInputUseCase.formFill => 8,
+        VoiceInputUseCase.formFill => 2,
       };
 
   Duration get _pauseFor => switch (useCase) {
@@ -139,11 +139,24 @@ class _VoiceInputSheetState extends State<VoiceInputSheet>
   void dispose() {
     _pulseController.dispose();
     _transcriptController.dispose();
-    _speech.stop();
+    _speech.cancel();
     super.dispose();
   }
 
   Future<void> _initializeSpeech() async {
+    try {
+      await _prepareSpeech();
+    } catch (_) {
+      if (mounted)
+        setState(() {
+          _initializing = false;
+          _error =
+              'Speech unavailable. Check microphone access or type the details below.';
+        });
+    }
+  }
+
+  Future<void> _prepareSpeech() async {
     final micPerm = await Permission.microphone.request();
     final speechPerm = defaultTargetPlatform == TargetPlatform.iOS
         ? await Permission.speech.request()
@@ -158,34 +171,37 @@ class _VoiceInputSheetState extends State<VoiceInputSheet>
       return;
     }
 
-    final available = await _speech.initialize(
-      onStatus: (status) {
-        if (!mounted) return;
-        final isListening = status == 'listening';
-        setState(() => _listening = isListening);
-        if (isListening) {
-          _pulseController.repeat(reverse: true);
-        } else {
-          _pulseController.stop();
-        }
-      },
-      onError: (error) {
-        if (!mounted) return;
-        setState(() {
-          _listening = false;
-          _error = error.errorMsg.isEmpty
-              ? 'Speech recognition failed. Please try again.'
-              : error.errorMsg;
-        });
+    if (!mounted) return;
+    final available = await _speech.initialize();
+    if (!mounted) return;
+    _speech.statusListener = (status) {
+      if (!mounted) return;
+      final isListening = status == 'listening';
+      setState(() => _listening = isListening);
+      if (isListening) {
+        _pulseController.repeat(reverse: true);
+      } else {
         _pulseController.stop();
-      },
-    );
+      }
+    };
+    _speech.errorListener = (error) {
+      if (!mounted) return;
+      setState(() {
+        _listening = false;
+        _error = error.errorMsg.isEmpty
+            ? 'Speech recognition failed. Please try again.'
+            : error.errorMsg;
+      });
+      _pulseController.stop();
+    };
 
     final rawLocales = available ? await _speech.locales() : <LocaleName>[];
     final systemLocale = available ? await _speech.systemLocale() : null;
     if (!mounted) return;
 
-    final sortedLocales = _sortLocalesForIndia(rawLocales);
+    final sortedLocales = _sortLocalesForIndia(
+      {for (final item in rawLocales) item.localeId: item}.values.toList(),
+    );
     final bestLocaleId = _pickBestLocale(sortedLocales, systemLocale);
 
     setState(() {
@@ -227,19 +243,22 @@ class _VoiceInputSheetState extends State<VoiceInputSheet>
     return [...top, ...otherIndian, ...rest];
   }
 
-  /// Picks en-IN first (best for Hinglish), then hi-IN, then any *-IN locale,
-  /// then system locale, then first available.
+  static String? _preferred;
   String? _pickBestLocale(List<LocaleName> locales, LocaleName? systemLocale) {
-    for (final id in ['en-IN', 'hi-IN']) {
-      if (locales.any((l) => l.localeId == id)) return id;
+    if (locales.isEmpty) return null;
+    for (final id in [
+      _preferred,
+      systemLocale?.localeId,
+      ..._kIndianLocaleIds,
+    ]) {
+      if (id == null) continue;
+      for (final l in locales) {
+        if (l.localeId.replaceAll('_', '-').toLowerCase() ==
+            id.replaceAll('_', '-').toLowerCase())
+          return l.localeId;
+      }
     }
-    final anyIndian = locales.firstWhere(
-      (l) => l.localeId.endsWith('-IN') || l.localeId.endsWith('_IN'),
-      orElse: () => locales.isEmpty ? locales.first : LocaleName('', ''),
-    );
-    if (anyIndian.localeId.isNotEmpty) return anyIndian.localeId;
-    return systemLocale?.localeId ??
-        (locales.isEmpty ? null : locales.first.localeId);
+    return locales.first.localeId;
   }
 
   Future<void> _startListening() async {
@@ -288,6 +307,7 @@ class _VoiceInputSheetState extends State<VoiceInputSheet>
   }
 
   void _onSpeechResult(SpeechRecognitionResult result) {
+    if (!mounted || result.recognizedWords.trim().isEmpty) return;
     // Append new words to whatever was in the box before this session.
     final newWords = result.recognizedWords;
     final combined = _priorText.isEmpty ? newWords : '$_priorText $newWords';
@@ -306,6 +326,7 @@ class _VoiceInputSheetState extends State<VoiceInputSheet>
 
   Future<void> _useTranscript() async {
     await _stopListening();
+    if (!mounted) return;
     final transcript = _transcriptController.text.trim();
     if (!mounted) return;
     if (transcript.length < widget._resolvedMinimumLength) {
@@ -422,7 +443,8 @@ class _VoiceInputSheetState extends State<VoiceInputSheet>
                   .toList(),
               onChanged: _listening
                   ? null
-                  : (value) => setState(() => _selectedLocaleId = value),
+                  : (value) =>
+                        setState(() => _preferred = _selectedLocaleId = value),
             ),
           ],
 

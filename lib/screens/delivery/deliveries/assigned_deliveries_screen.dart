@@ -1,3 +1,4 @@
+import '../../../widgets/live_screen.dart';
 import '../../../models/list_pagination.dart';
 import '../../../widgets/list_pagination_bar.dart';
 
@@ -37,7 +38,12 @@ class AssignedDeliveriesScreen extends StatefulWidget {
       _AssignedDeliveriesScreenState();
 }
 
-class _AssignedDeliveriesScreenState extends State<AssignedDeliveriesScreen> {
+class _AssignedDeliveriesScreenState extends State<AssignedDeliveriesScreen>
+    with LiveScreen {
+  @override
+  bool get visible => widget.active && !_isLoading && _busyDeliveryIds.isEmpty;
+  @override
+  Future<void> reloadVisible() => _loadDeliveries();
   @override
   void didUpdateWidget(covariant AssignedDeliveriesScreen oldWidget) {
     super.didUpdateWidget(oldWidget);

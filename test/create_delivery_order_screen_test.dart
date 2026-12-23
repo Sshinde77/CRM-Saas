@@ -15,6 +15,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 class _OrderProvider extends ApiProvider {
+  bool variants = false;
   bool warehouseFails = true;
   bool inventoryDenied = false;
   bool? requestedIsActive;
@@ -124,6 +125,32 @@ class _OrderProvider extends ApiProvider {
     String? barcode,
   }) async {
     productRequests++;
+    if (variants)
+      return [
+        {
+          'id': 'pickle',
+          'product_id': 'PRD-001',
+          'name': 'Lemon Pickle',
+          'variants': [
+            {
+              'id': 'v500',
+              'variant_id': 'VAR-0035',
+              'name': '500 grams',
+              'sku': '4652',
+              'selling_price': 500,
+              'stock': 100,
+            },
+            {
+              'id': 'v100',
+              'variant_id': 'VAR-0034',
+              'name': '100 grams',
+              'sku': '1465',
+              'selling_price': 100,
+              'stock': 100,
+            },
+          ],
+        },
+      ];
     return [
       {
         'id': 'rice',
@@ -565,6 +592,70 @@ void main() {
         await tester.pumpAndSettle();
         expect(provider.createdOrder?['customer_id'], 'customer-1');
         expect(provider.createdOrder?['warehouse_id'], 'main');
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  for (final salesManager in [false, true]) {
+    testWidgets(
+      '${salesManager ? 'Sales Manager' : 'Admin'} keeps both variants through preview and submit',
+      (tester) async {
+        tester.view.physicalSize = const Size(430, 900);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final provider = _OrderProvider()
+          ..warehouseFails = false
+          ..variants = true
+          ..includeCustomer = true;
+        addTearDown(provider.dispose);
+        await tester.pumpWidget(
+          ApiProviderScope(
+            notifier: provider,
+            child: MaterialApp(
+              theme: AppTheme.lightTheme,
+              home: CreateOrderScreen(useSalesManagerShell: salesManager),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Customer *'), findsOneWidget);
+        expect(find.text('Warehouse *'), findsOneWidget);
+        expect(find.text('Preview Sales Order'), findsOneWidget);
+        expect(provider.productRequests, 1);
+        expect(find.text('Create Order is not wired yet'), findsNothing);
+
+        await tester.tap(find.byType(FormField<CustomerModel>));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Riyal Retail Store').last);
+        await tester.pumpAndSettle();
+        final warehouseField = find.byType(DropdownButtonFormField<String>);
+        await tester.ensureVisible(warehouseField);
+        await tester.tap(warehouseField);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Main Warehouse (WH001)').last);
+        await tester.pumpAndSettle();
+        for (final name in ['500 grams', '100 grams']) {
+          final add = find.byTooltip('Add one Lemon Pickle / $name');
+          await tester.ensureVisible(add);
+          await tester.pumpAndSettle();
+          await tester.tap(add);
+          await tester.pumpAndSettle();
+        }
+        await tester.tap(find.text('Preview Sales Order'));
+        await tester.pumpAndSettle();
+        expect(find.text('Sales Order Preview'), findsOneWidget);
+        await tester.tap(find.text('Create Order'));
+        await tester.pumpAndSettle();
+        expect(provider.createdOrder?['customer_id'], 'customer-1');
+        expect(provider.createdOrder?['warehouse_id'], 'main');
+        final items = provider.createdOrder!['items'] as List;
+        expect(items.map((i) => i['product_id']), ['pickle', 'pickle']);
+        expect(items.map((i) => i['variant_id']), ['v500', 'v100']);
+        expect(items.map((i) => i['quantity']), [1, 1]);
+        expect(items.map((i) => i['unit_price']), [500, 100]);
         expect(tester.takeException(), isNull);
       },
     );

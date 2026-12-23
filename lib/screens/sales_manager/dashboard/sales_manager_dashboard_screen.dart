@@ -1,3 +1,4 @@
+import '../../../widgets/live_screen.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
@@ -6,7 +7,7 @@ import 'package:crm_saas/core/theme/app_text_styles.dart';
 import '../../../constants/app_colors.dart';
 import '../../../models/customer_model.dart';
 import '../../../providers/api_provider.dart';
-import '../../../services/api_service.dart';
+import '../../../models/delivery_attendance_record.dart';
 import '../../../widgets/sales_manager/sales_manager_sidebar.dart';
 import '../../../widgets/sales_manager/sales_manager_bottom_navigation.dart';
 import '../../../widgets/sales_manager/sales_manager_top_bar.dart';
@@ -34,12 +35,12 @@ class SalesManagerDashboardScreen extends StatefulWidget {
 }
 
 class _SalesManagerDashboardScreenState
-    extends State<SalesManagerDashboardScreen> {
-  static const Duration _dashboardCacheTtl = Duration(minutes: 5);
-  static Future<_DashboardData>? _cachedDashboardFuture;
-  static DateTime? _cachedDashboardAt;
-  static String? _cachedSessionKey;
-  static String? _cachedPeriod;
+    extends State<SalesManagerDashboardScreen>
+    with LiveScreen {
+  @override
+  bool get visible => true && !_isCheckingIn;
+  @override
+  Future<void> reloadVisible() => _refresh();
 
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   Future<_DashboardData>? _future;
@@ -55,27 +56,8 @@ class _SalesManagerDashboardScreenState
     }
   }
 
-  String get _sessionCacheKey => ApiService.accessToken ?? 'anonymous';
-
-  Future<_DashboardData> _getDashboardFuture({bool force = false}) {
-    final now = DateTime.now();
-    final cacheIsValid =
-        !force &&
-        _cachedDashboardFuture != null &&
-        _cachedDashboardAt != null &&
-        _cachedSessionKey == _sessionCacheKey &&
-        _cachedPeriod == _selectedPeriod &&
-        now.difference(_cachedDashboardAt!) < _dashboardCacheTtl;
-
-    if (cacheIsValid) return _cachedDashboardFuture!;
-
-    final request = _loadDashboard();
-    _cachedDashboardFuture = request;
-    _cachedDashboardAt = now;
-    _cachedSessionKey = _sessionCacheKey;
-    _cachedPeriod = _selectedPeriod;
-    return request;
-  }
+  Future<_DashboardData> _getDashboardFuture({bool force = false}) =>
+      _loadDashboard();
 
   Future<_DashboardData> _loadDashboard() async {
     final provider = ApiProviderScope.read(context);
@@ -98,23 +80,17 @@ class _SalesManagerDashboardScreenState
 
     final user = provider.currentUser;
 
-    final todayStr = _todayDateString();
-    final todayRecord = attendanceList.where((record) {
-      return (record['date']?.toString() ?? '') == todayStr;
-    }).firstOrNull;
-
-    _AttendanceRecord? attendance;
-    if (todayRecord != null) {
-      final checkInRaw =
-          (todayRecord['office_check_in'] ?? todayRecord['check_in'])
-              ?.toString();
-      if (checkInRaw != null && DateTime.tryParse(checkInRaw) == null)
-        verified = false;
-      attendance = _AttendanceRecord(
-        date: DateTime.parse(todayStr),
-        checkIn: checkInRaw != null ? DateTime.tryParse(checkInRaw) : null,
-      );
-    }
+    final record = provider.currentShift(
+      DeliveryAttendanceRecord.todayFrom(
+        attendanceList.map(DeliveryAttendanceRecord.fromJson).toList(),
+      ),
+    );
+    final attendance = record == null
+        ? null
+        : _AttendanceRecord(
+            date: record.date,
+            checkIn: record.checkIn?.toLocal() ?? record.checkOut?.toLocal(),
+          );
 
     return _DashboardData(
       attendanceVerified: verified,
@@ -134,11 +110,6 @@ class _SalesManagerDashboardScreenState
         (json['summary'] as Map?)?.cast<String, dynamic>() ?? const {},
       ),
     );
-  }
-
-  String _todayDateString() {
-    final now = DateTime.now();
-    return '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
   }
 
   bool _isCheckingIn = false;
@@ -238,8 +209,9 @@ class _SalesManagerDashboardScreenState
 
   @override
   Widget build(BuildContext context) {
-    final textScaler = MediaQuery.textScalerOf(context)
-        .clamp(minScaleFactor: 0.9, maxScaleFactor: 1.2);
+    final textScaler = MediaQuery.textScalerOf(
+      context,
+    ).clamp(minScaleFactor: 0.9, maxScaleFactor: 1.2);
     return MediaQuery(
       data: MediaQuery.of(context).copyWith(textScaler: textScaler),
       child: Scaffold(
