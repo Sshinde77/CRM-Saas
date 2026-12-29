@@ -1,3 +1,5 @@
+import '../../../widgets/live_screen.dart';
+import '../../../widgets/saved_first.dart';
 import 'package:flutter/material.dart';
 import '../../../widgets/app_skeleton.dart';
 
@@ -16,7 +18,13 @@ class NotificationsScreen extends StatefulWidget {
   State<NotificationsScreen> createState() => _NotificationsScreenState();
 }
 
-class _NotificationsScreenState extends State<NotificationsScreen> {
+class _NotificationsScreenState extends State<NotificationsScreen>
+    with LiveScreen, SavedFirst {
+  @override
+  bool get visible => true;
+  @override
+  Future<void> reloadVisible() async => _load();
+
   ApiService get _api => ApiProviderScope.read(context).service;
   final _pagination = ListPagination();
   List<NotificationModel> _items = const [];
@@ -36,32 +44,26 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     super.dispose();
   }
 
-  Future<void> _load() async {
-    if (mounted) {
-      setState(() {
-        _loading = true;
-        _error = null;
-      });
-    }
-    try {
-      final result = await _api.fetchNotifications(pagination: _pagination);
-      try {
-        _unreadCount = await _api.fetchUnreadNotificationCount();
-      } catch (_) {
-        // Keep the list usable if an older deployment lacks this endpoint.
-      }
-      if (!mounted) return;
-      setState(() {
-        _items = result.items;
-        _loading = false;
-      });
-    } catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _loading = false;
-        _error = error.toString();
-      });
-    }
+  Future<void> _load() {
+    return loadSavedFirst(
+      view: '${_pagination.page}|${_pagination.pageSize}',
+      fetch: () async {
+        final result = await _api.fetchNotifications(pagination: _pagination);
+        int? unread;
+        try {
+          unread = await _api.fetchUnreadNotificationCount();
+        } catch (_) {
+          // Keep the list usable if an older deployment lacks this endpoint.
+        }
+        return (result.items, unread);
+      },
+      show: (data) {
+        _items = data.$1;
+        _unreadCount = data.$2 ?? _unreadCount;
+      },
+      loading: (value) => _loading = value,
+      failed: (error) => _error = error?.toString(),
+    );
   }
 
   Future<void> _markRead(NotificationModel item) async {

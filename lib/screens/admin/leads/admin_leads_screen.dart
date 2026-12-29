@@ -1,4 +1,6 @@
-﻿import '../../../models/list_pagination.dart';
+﻿import '../../../widgets/live_screen.dart';
+import '../../../widgets/saved_first.dart';
+import '../../../models/list_pagination.dart';
 import '../../../widgets/list_pagination_bar.dart';
 import 'package:flutter/material.dart';
 import '../../../widgets/app_skeleton.dart';
@@ -45,9 +47,14 @@ class AdminLeadsScreen extends StatefulWidget {
   State<AdminLeadsScreen> createState() => _AdminLeadsScreenState();
 }
 
-class _AdminLeadsScreenState extends State<AdminLeadsScreen> {
+class _AdminLeadsScreenState extends State<AdminLeadsScreen>
+    with LiveScreen, SavedFirst {
+  @override
+  bool get visible => true;
+  @override
+  Future<void> reloadVisible() => _loadLeads();
+
   final _pagination = ListPagination();
-  int _listRequest = 0;
   Future<void> _changeListPage() async {
     if (_pagination.isLoading) return;
     setState(() => _pagination.isLoading = true);
@@ -111,32 +118,26 @@ class _AdminLeadsScreenState extends State<AdminLeadsScreen> {
     super.dispose();
   }
 
-  Future<void> _loadLeads() async {
-    final listRequest = ++_listRequest;
+  Future<void> _loadLeads() {
     final apiStatus = _leadStatusValue(_statusFilter);
     if (_statusFilter != 'All Status' && apiStatus == null) {
       _statusFilter = 'All Status';
     }
-    _pagination.filter(
-      [
-        _searchController.text,
-        _statusFilter,
-        _sourceFilter,
-        _teamFilter,
-      ].join('|'),
-    );
-    setState(() {
-      _isLoading = true;
-      _errorMessage = null;
-    });
-    try {
-      final items = await _apiProvider.fetchLeads(
+    final filters = [
+      _searchController.text,
+      _statusFilter,
+      _sourceFilter,
+      _teamFilter,
+    ].join('|');
+    _pagination.filter(filters);
+    return loadSavedFirst(
+      view: '$filters|${_pagination.page}|${_pagination.pageSize}',
+      fetch: () => _apiProvider.fetchLeads(
         pagination: _pagination,
         status: apiStatus,
-      );
-      final leads = items.map(_LeadRecord.fromJson).toList();
-      if (!mounted || listRequest != _listRequest) return;
-      setState(() {
+      ),
+      show: (items) {
+        final leads = items.map(_LeadRecord.fromJson).toList();
         _leads = leads;
         _sourceOptions = [
           'All Sources',
@@ -152,15 +153,10 @@ class _AdminLeadsScreenState extends State<AdminLeadsScreen> {
               .where((v) => v.trim().isNotEmpty)
               .toSet(),
         ];
-        _isLoading = false;
-      });
-    } catch (error) {
-      if (!mounted || listRequest != _listRequest) return;
-      setState(() {
-        _errorMessage = error.toString();
-        _isLoading = false;
-      });
-    }
+      },
+      loading: (value) => _isLoading = value,
+      failed: (error) => _errorMessage = error?.toString(),
+    );
   }
 
   Future<void> _openAddLeadPage() async {

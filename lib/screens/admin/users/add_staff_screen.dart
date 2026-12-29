@@ -7,6 +7,7 @@ import 'package:image_picker/image_picker.dart';
 import '../../../constants/app_colors.dart';
 import '../../../widgets/app_skeleton.dart';
 import '../../../core/theme/app_text_styles.dart';
+import '../../../core/roles/app_role.dart';
 import '../../../models/app_user.dart';
 import '../../../models/auth_models.dart';
 import '../../../models/role_model.dart';
@@ -235,6 +236,47 @@ class _AddStaffScreenState extends State<AddStaffScreen> {
 
     if (widget.isEditMode) {
       _loadEditUser();
+    } else {
+      _officialEmailController.addListener(_fillUsername);
+      _personalEmailController.addListener(_fillUsername);
+      _defaultReportingManager();
+    }
+  }
+
+  /// Username follows the email until the admin types their own.
+  String _autoUsername = '';
+
+  void _fillUsername() {
+    if (_usernameController.text != _autoUsername) return;
+    _autoUsername =
+        _nullableText(_officialEmailController.text) ??
+        _nullableText(_personalEmailController.text) ??
+        '';
+    _usernameController.text = _autoUsername;
+  }
+
+  /// The signed-in Company Admin, offered as the default Reporting Manager.
+  AppUser? _companyAdmin;
+
+  Future<void> _defaultReportingManager() async {
+    try {
+      final admin = (await _apiService.fetchAuthMeDetails()).user;
+      final adminId = admin?.id?.trim() ?? '';
+      if (!mounted || admin == null || adminId.isEmpty) return;
+      if (AppRole.fromRaw(admin.role) != AppRole.admin) return;
+      setState(() {
+        _companyAdmin = AppUser(
+          id: adminId,
+          name: admin.name,
+          email: admin.email ?? '',
+        );
+        if (_selectedReportingManagerId == null) {
+          _selectedReportingManagerId = adminId;
+          _reportingManagerController.text = admin.name;
+        }
+      });
+    } catch (_) {
+      // The admin can still pick a manager by hand.
     }
   }
 
@@ -417,6 +459,8 @@ class _AddStaffScreenState extends State<AddStaffScreen> {
       final picked = await _imagePicker.pickImage(
         source: ImageSource.gallery,
         imageQuality: 85,
+        maxWidth: 1600,
+        maxHeight: 1600,
       );
       if (picked == null || !mounted) return;
       final bytes = await picked.readAsBytes();
@@ -442,6 +486,8 @@ class _AddStaffScreenState extends State<AddStaffScreen> {
       final picked = await _imagePicker.pickImage(
         source: ImageSource.gallery,
         imageQuality: 85,
+        maxWidth: 1600,
+        maxHeight: 1600,
       );
       if (picked == null || !mounted) return;
       final bytes = await picked.readAsBytes();
@@ -2447,12 +2493,18 @@ class _AddStaffScreenState extends State<AddStaffScreen> {
     );
   }
 
-  Widget _reportingManagerDropdown(List<AppUser> users) {
+  Widget _reportingManagerDropdown(List<AppUser> staff) {
+    final admin = _companyAdmin;
+    final users = [
+      if (admin != null && !staff.any((user) => user.id == admin.id)) admin,
+      ...staff,
+    ];
     final selectedId = _selectedReportingManagerId;
     final initialUserId = users.any((user) => user.id == selectedId)
         ? selectedId
         : null;
     return DropdownButtonFormField<String>(
+      key: ValueKey('manager-$initialUserId'),
       initialValue: initialUserId,
       isExpanded: true,
       menuMaxHeight: 280,

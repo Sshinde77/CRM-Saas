@@ -1,3 +1,4 @@
+import '../../../widgets/saved_first.dart';
 import '../../../widgets/live_screen.dart';
 import '../../../models/list_pagination.dart';
 import '../../../widgets/list_pagination_bar.dart';
@@ -31,13 +32,12 @@ class DeliveryCustomersScreen extends StatefulWidget {
 }
 
 class _DeliveryCustomersScreenState extends State<DeliveryCustomersScreen>
-    with LiveScreen {
+    with LiveScreen, SavedFirst {
   @override
   bool get visible => !_loading;
   @override
   Future<void> reloadVisible() => _loadCustomers();
   final _pagination = ListPagination();
-  int _listRequest = 0;
   Future<void> _changeListPage() async {
     if (_pagination.isLoading) return;
     setState(() => _pagination.isLoading = true);
@@ -69,27 +69,18 @@ class _DeliveryCustomersScreenState extends State<DeliveryCustomersScreen>
     super.dispose();
   }
 
-  Future<void> _loadCustomers() async {
-    final listRequest = ++_listRequest;
+  Future<void> _loadCustomers() {
     _pagination.filter(_search.text);
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final customers = await ApiProviderScope.of(
-        context,
-      ).fetchCustomers(pagination: _pagination);
-      if (!mounted || listRequest != _listRequest) return;
-      setState(() => _customers = customers);
-    } catch (_) {
-      if (!mounted || listRequest != _listRequest) return;
-      setState(() => _error = 'Could not load customers. Please try again.');
-    } finally {
-      if (mounted && listRequest == _listRequest) {
-        setState(() => _loading = false);
-      }
-    }
+    final provider = ApiProviderScope.of(context);
+    return loadSavedFirst(
+      view: '${_search.text}|${_pagination.page}|${_pagination.pageSize}',
+      fetch: () => provider.fetchCustomers(pagination: _pagination),
+      show: (customers) => _customers = customers,
+      loading: (value) => _loading = value,
+      failed: (error) => _error = error == null
+          ? null
+          : 'Could not load customers. Please try again.',
+    );
   }
 
   Future<void> _createCustomer() async {
@@ -649,15 +640,21 @@ class _CustomerCard extends StatelessWidget {
                                     ),
                                   ),
                                   const SizedBox(width: 6),
-                                  Text(
-                                    outstanding > 0
-                                        ? 'Order Pending'
-                                        : 'No Pending Order',
-                                    style: AppTextStyles.smallStrong.copyWith(
-                                      color: outstanding > 0
-                                          ? AppColors.deliveryOrange
-                                          : AppColors.textMuted,
-                                      fontSize: 10,
+                                  ConstrainedBox(
+                                    constraints: const BoxConstraints(maxWidth: 86),
+                                    child: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: Text(
+                                        outstanding > 0
+                                            ? 'Amount Pending'
+                                            : 'No Amount Pending',
+                                        style: AppTextStyles.smallStrong.copyWith(
+                                          color: outstanding > 0
+                                              ? AppColors.deliveryRed
+                                              : AppColors.textMuted,
+                                          fontSize: 10,
+                                        ),
+                                      ),
                                     ),
                                   ),
                                   const SizedBox(width: 6),
@@ -713,6 +710,9 @@ class _CustomerCard extends StatelessWidget {
                                       value: outstanding > 0
                                           ? _formatMoney(outstanding)
                                           : 'No due',
+                                      valueColor: outstanding > 0
+                                          ? AppColors.deliveryRed
+                                          : null,
                                     ),
                                   ),
                                 ],
@@ -779,8 +779,13 @@ class _CustomerCard extends StatelessWidget {
 class _CustomerCardDetail extends StatelessWidget {
   final String label;
   final String value;
+  final Color? valueColor;
 
-  const _CustomerCardDetail({required this.label, required this.value});
+  const _CustomerCardDetail({
+    required this.label,
+    required this.value,
+    this.valueColor,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -802,7 +807,7 @@ class _CustomerCardDetail extends StatelessWidget {
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: AppTextStyles.smallStrong.copyWith(
-            color: AppColors.deliveryInk,
+            color: valueColor ?? AppColors.deliveryInk,
           ),
         ),
       ],

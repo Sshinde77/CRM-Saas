@@ -1,3 +1,4 @@
+import '../app_image.dart';
 import 'package:flutter/material.dart';
 
 import 'package:crm_saas/core/theme/app_text_styles.dart';
@@ -316,8 +317,7 @@ class _PartnerAvatar extends StatelessWidget {
         height: size,
         child: imageUrl == null
             ? fallback
-            : Image.network(
-                imageUrl,
+            : Image(image: appImage(imageUrl),
                 fit: BoxFit.cover,
                 errorBuilder: (_, error, stackTrace) => fallback,
               ),

@@ -40,6 +40,20 @@ class _OrderProvider extends ApiProvider {
   bool assignmentFails = false;
   String? assignedPartnerId;
   CurrentUserProfile? deliveryProfile;
+  final deliverKeys = <String>[];
+  Map<String, dynamic>? deliverRequest;
+  final deliverErrors = <ApiException>[];
+
+  @override
+  Future<Map<String, dynamic>> createOrderAndDeliver({
+    required Map<String, dynamic> request,
+    required String idempotencyKey,
+  }) async {
+    deliverKeys.add(idempotencyKey);
+    deliverRequest = request;
+    if (deliverErrors.isNotEmpty) throw deliverErrors.removeAt(0);
+    return {'order_id': 'order-1', 'delivery_id': 'delivery-1'};
+  }
 
   @override
   Future<AuthMeResponse?> fetchAuthMe({bool force = false}) async => null;
@@ -129,22 +143,22 @@ class _OrderProvider extends ApiProvider {
       return [
         {
           'id': 'pickle',
-          'product_id': 'PRD-001',
           'name': 'Lemon Pickle',
+          'sku': 'PCK',
           'variants': [
             {
               'id': 'v500',
-              'variant_id': 'VAR-0035',
+              'variant_id': 'VAR-1',
               'name': '500 grams',
-              'sku': '4652',
+              'sku': 'P5',
               'selling_price': 500,
               'stock': 100,
             },
             {
               'id': 'v100',
-              'variant_id': 'VAR-0034',
+              'variant_id': 'VAR-2',
               'name': '100 grams',
-              'sku': '1465',
+              'sku': 'P1',
               'selling_price': 100,
               'stock': 100,
             },
@@ -597,69 +611,290 @@ void main() {
     );
   }
 
-  for (final salesManager in [false, true]) {
-    testWidgets(
-      '${salesManager ? 'Sales Manager' : 'Admin'} keeps both variants through preview and submit',
-      (tester) async {
-        tester.view.physicalSize = const Size(430, 900);
-        tester.view.devicePixelRatio = 1;
-        addTearDown(tester.view.resetPhysicalSize);
-        addTearDown(tester.view.resetDevicePixelRatio);
-        final provider = _OrderProvider()
-          ..warehouseFails = false
-          ..variants = true
-          ..includeCustomer = true;
-        addTearDown(provider.dispose);
-        await tester.pumpWidget(
-          ApiProviderScope(
-            notifier: provider,
-            child: MaterialApp(
-              theme: AppTheme.lightTheme,
-              home: CreateOrderScreen(useSalesManagerShell: salesManager),
-            ),
+  testWidgets(
+    'variant product is one expandable card with per-variant quantity',
+    (tester) async {
+      tester.view.physicalSize = const Size(430, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final provider = _OrderProvider()
+        ..warehouseFails = false
+        ..variants = true
+        ..includeCustomer = true;
+      addTearDown(provider.dispose);
+      await tester.pumpWidget(
+        ApiProviderScope(
+          notifier: provider,
+          child: MaterialApp(
+            theme: AppTheme.lightTheme,
+            home: const CreateOrderScreen(),
           ),
-        );
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('2 variants'), findsOneWidget);
+      expect(find.text('200 total stock'), findsOneWidget);
+      expect(find.byTooltip('Add one Lemon Pickle / 500 grams'), findsNothing);
+      await tester.tap(find.byType(FormField<CustomerModel>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Riyal Retail Store').last);
+      await tester.pumpAndSettle();
+      final warehouseField = find.byType(DropdownButtonFormField<String>);
+      await tester.ensureVisible(warehouseField);
+      await tester.tap(warehouseField);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Main Warehouse (WH001)').last);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('2 variants'));
+      await tester.tap(find.text('2 variants'));
+      await tester.pumpAndSettle();
+      for (final name in ['500 grams', '100 grams']) {
+        final add = find.byTooltip('Add one Lemon Pickle / $name');
+        await tester.ensureVisible(add);
+        await tester.tap(add);
         await tester.pumpAndSettle();
+      }
+      await tester.tap(find.text('Preview Sales Order'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Create Order'));
+      await tester.pumpAndSettle();
+      final items = provider.createdOrder!['items'] as List;
+      expect(items.map((i) => i['product_id']), ['pickle', 'pickle']);
+      expect(items.map((i) => i['variant_id']), ['v500', 'v100']);
+      expect(items.map((i) => i['unit_price']), [500, 100]);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
-        expect(find.text('Customer *'), findsOneWidget);
-        expect(find.text('Warehouse *'), findsOneWidget);
-        expect(find.text('Preview Sales Order'), findsOneWidget);
-        expect(provider.productRequests, 1);
-        expect(find.text('Create Order is not wired yet'), findsNothing);
-
-        await tester.tap(find.byType(FormField<CustomerModel>));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('Riyal Retail Store').last);
-        await tester.pumpAndSettle();
-        final warehouseField = find.byType(DropdownButtonFormField<String>);
-        await tester.ensureVisible(warehouseField);
-        await tester.tap(warehouseField);
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('Main Warehouse (WH001)').last);
-        await tester.pumpAndSettle();
-        for (final name in ['500 grams', '100 grams']) {
-          final add = find.byTooltip('Add one Lemon Pickle / $name');
-          await tester.ensureVisible(add);
-          await tester.pumpAndSettle();
-          await tester.tap(add);
-          await tester.pumpAndSettle();
-        }
-        await tester.tap(find.text('Preview Sales Order'));
-        await tester.pumpAndSettle();
-        expect(find.text('Sales Order Preview'), findsOneWidget);
-        await tester.tap(find.text('Create Order'));
-        await tester.pumpAndSettle();
-        expect(provider.createdOrder?['customer_id'], 'customer-1');
-        expect(provider.createdOrder?['warehouse_id'], 'main');
-        final items = provider.createdOrder!['items'] as List;
-        expect(items.map((i) => i['product_id']), ['pickle', 'pickle']);
-        expect(items.map((i) => i['variant_id']), ['v500', 'v100']);
-        expect(items.map((i) => i['quantity']), [1, 1]);
-        expect(items.map((i) => i['unit_price']), [500, 100]);
-        expect(tester.takeException(), isNull);
-      },
+  Future<_OrderProvider> openDeliverPreview(
+    WidgetTester tester, {
+    List<ApiException> errors = const [],
+  }) async {
+    tester.view.physicalSize = const Size(430, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final provider = _OrderProvider()
+      ..warehouseFails = false
+      ..includeCustomer = true
+      ..deliveryProfile = const CurrentUserProfile(
+        id: 'partner-1',
+        name: 'Partner',
+        role: 'Delivery Partner',
+      );
+    provider.deliverErrors.addAll(errors);
+    addTearDown(provider.dispose);
+    await tester.pumpWidget(
+      ApiProviderScope(
+        notifier: provider,
+        child: MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: const CreateDeliveryOrderScreen(),
+        ),
+      ),
     );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(FormField<CustomerModel>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Riyal Retail Store').last);
+    await tester.pumpAndSettle();
+    final warehouseField = find.byType(DropdownButtonFormField<String>);
+    await tester.ensureVisible(warehouseField);
+    await tester.tap(warehouseField);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Main Warehouse (WH001)').last);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byTooltip('Add one Rice 10kg'));
+    await tester.tap(find.byTooltip('Add one Rice 10kg'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Preview Sales Order'));
+    await tester.pumpAndSettle();
+    return provider;
   }
+
+  Future<void> deliver(WidgetTester tester) async {
+    await tester.tap(find.text('Create Order & Delivery'));
+    await tester.pumpAndSettle();
+  }
+
+  VoidCallback? button(WidgetTester tester, String label) => tester
+      .widget<FilledButton>(find.widgetWithText(FilledButton, label))
+      .onPressed;
+
+  testWidgets('create and deliver is one request with no other order calls', (
+    tester,
+  ) async {
+    final provider = await openDeliverPreview(tester);
+    await deliver(tester);
+    expect(provider.deliverKeys, hasLength(1));
+    expect(
+      provider.deliverKeys.single,
+      matches(RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab]')),
+    );
+    expect(provider.createRequests, 0);
+    expect(provider.assignmentRequests, 0);
+    final request = provider.deliverRequest!;
+    expect(request['fulfilment_method'], 'delivery');
+    expect(request.containsKey('delivery_partner_id'), isFalse);
+    expect(request.containsKey('delivery_date'), isFalse);
+    expect(request['paid_amount'], 0);
+    expect(find.text('Sales order created successfully.'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  // The order is 620 and the customer already owes 2500.
+  for (final (paid, status) in [
+    ('619', 'partial'),
+    ('620', 'paid'),
+    ('3120', 'paid'),
+  ]) {
+    testWidgets('paying $paid marks the order $status', (tester) async {
+      final provider = await openDeliverPreview(tester);
+      final field = find.byWidgetPredicate(
+        (widget) =>
+            widget is TextField && widget.decoration?.prefixText == '₹ ',
+      );
+      await tester.ensureVisible(field);
+      await tester.enterText(field, paid);
+      await tester.pumpAndSettle();
+      await deliver(tester);
+      expect(provider.deliverRequest!['paid_amount'], double.parse(paid));
+      expect(provider.deliverRequest!['payment_status'], status);
+    });
+  }
+
+  testWidgets('a timeout is retried with the same idempotency key', (
+    tester,
+  ) async {
+    final provider = await openDeliverPreview(
+      tester,
+      errors: const [ApiException(message: 'The request timed out.')],
+    );
+    await deliver(tester);
+    expect(find.textContaining('could not confirm'), findsOneWidget);
+    // A normal create now could make a second order.
+    expect(button(tester, 'Create Order'), isNull);
+    await deliver(tester);
+    expect(provider.deliverKeys, hasLength(2));
+    expect(provider.deliverKeys.last, provider.deliverKeys.first);
+    expect(provider.createRequests, 0);
+  });
+
+  testWidgets('a rejected request gets a new key next time', (tester) async {
+    final provider = await openDeliverPreview(
+      tester,
+      errors: const [
+        ApiException(statusCode: 400, message: 'Day-End is closed.'),
+      ],
+    );
+    await deliver(tester);
+    expect(find.text('Day-End is closed.'), findsOneWidget);
+    expect(button(tester, 'Create Order'), isNotNull);
+    await deliver(tester);
+    expect(provider.deliverKeys, hasLength(2));
+    expect(provider.deliverKeys.last, isNot(provider.deliverKeys.first));
+  });
+
+  testWidgets('delivery stock shortage lists the products', (tester) async {
+    await openDeliverPreview(
+      tester,
+      errors: [
+        ApiException(
+          statusCode: 400,
+          message: 'Invalid request.',
+          body: jsonEncode({
+            'detail': {
+              'error': 'INSUFFICIENT_STOCK',
+              'shortages': [
+                {
+                  'product_id': 'rice',
+                  'required_quantity': 1,
+                  'available_quantity': 0,
+                },
+              ],
+            },
+          }),
+        ),
+      ],
+    );
+    await deliver(tester);
+    expect(find.text('Rice 10kg: 0 available, 1 needed.'), findsOneWidget);
+    expect(button(tester, 'Create Order & Delivery'), isNull);
+  });
+
+  testWidgets('a non delivery partner cannot retry create and deliver', (
+    tester,
+  ) async {
+    await openDeliverPreview(
+      tester,
+      errors: const [
+        ApiException(
+          statusCode: 403,
+          code: 'NOT_A_DELIVERY_PARTNER',
+          message: 'You are not a delivery partner.',
+        ),
+      ],
+    );
+    await deliver(tester);
+    expect(find.text('You are not a delivery partner.'), findsOneWidget);
+    expect(button(tester, 'Create Order & Delivery'), isNull);
+  });
+
+  testWidgets('an in-progress request is waited for and retried', (
+    tester,
+  ) async {
+    final provider = await openDeliverPreview(
+      tester,
+      errors: const [
+        ApiException(
+          statusCode: 409,
+          code: 'IDEMPOTENCY_IN_PROGRESS',
+          message: 'Still running.',
+        ),
+      ],
+    );
+    await tester.tap(find.text('Create Order & Delivery'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    expect(provider.deliverKeys, hasLength(2));
+    expect(provider.deliverKeys.last, provider.deliverKeys.first);
+    expect(find.text('Sales order created successfully.'), findsOneWidget);
+  });
+
+  test('create and deliver sends the key and keeps the error body', () async {
+    ApiService.setAccessToken('test-session-token');
+    addTearDown(() => ApiService.setAccessToken(null));
+    var calls = 0;
+    final service = ApiService(
+      client: MockClient((request) async {
+        expect(request.method, 'POST');
+        expect(request.url.path, '/orders/create-and-deliver');
+        expect(request.headers['Idempotency-Key'], 'key-1');
+        expect(request.headers['Authorization'], 'Bearer test-session-token');
+        if (++calls == 1) return http.Response('{"order_id":"o1"}', 201);
+        return http.Response(
+          '{"detail":{"error":"INSUFFICIENT_STOCK","shortages":[]}}',
+          400,
+        );
+      }),
+    );
+    addTearDown(service.close);
+    Future<Map<String, dynamic>> send() => service.createOrderAndDeliver(
+      request: {'customer_id': 'c1'},
+      idempotencyKey: 'key-1',
+    );
+    expect((await send())['order_id'], 'o1');
+    await expectLater(
+      send(),
+      throwsA(
+        isA<ApiException>()
+            .having((e) => e.statusCode, 'status', 400)
+            .having((e) => e.body, 'body', contains('INSUFFICIENT_STOCK')),
+      ),
+    );
+  });
 
   testWidgets('products scroll independently of the order form', (
     tester,

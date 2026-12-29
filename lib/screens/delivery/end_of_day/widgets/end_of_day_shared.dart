@@ -1,3 +1,4 @@
+import '../../../../widgets/app_image.dart';
 import 'package:flutter/material.dart';
 
 import '../../../../constants/app_colors.dart';
@@ -107,8 +108,7 @@ class EndOfDayProductImage extends StatelessWidget {
               color: AppColors.deliveryGreen,
               size: 30,
             )
-          : Image.network(
-              url,
+          : Image(image: appImage(url),
               fit: BoxFit.contain,
               errorBuilder: (context, error, stackTrace) {
                 return const Icon(

@@ -81,8 +81,15 @@ class PushNotificationService {
         ?.createNotificationChannel(channel);
 
     FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
-    FirebaseMessaging.onMessage.listen(_showForegroundNotification);
-    FirebaseMessaging.onMessageOpenedApp.listen(_handleOpenedMessage);
+    // A push usually means someone else changed something: reload what is open.
+    FirebaseMessaging.onMessage.listen((message) {
+      ApiService.notifyRemoteChange();
+      _showForegroundNotification(message);
+    });
+    FirebaseMessaging.onMessageOpenedApp.listen((message) {
+      ApiService.notifyRemoteChange();
+      _handleOpenedMessage(message);
+    });
 
     final initialMessage = await _messaging.getInitialMessage();
     if (initialMessage != null) _handleOpenedMessage(initialMessage);

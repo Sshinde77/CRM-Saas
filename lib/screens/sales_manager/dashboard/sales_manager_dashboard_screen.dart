@@ -1,3 +1,4 @@
+import '../../../services/api_service.dart';
 import '../../../widgets/live_screen.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
@@ -52,8 +53,18 @@ class _SalesManagerDashboardScreenState
     super.didChangeDependencies();
     if (!_didStartLoad) {
       _didStartLoad = true;
-      _future = _getDashboardFuture();
+      _future = _savedThenFresh();
     }
+  }
+
+  /// Opens with the last saved figures and refreshes them right away.
+  Future<_DashboardData> _savedThenFresh() async {
+    final saved = await ApiService.peek(_loadDashboard);
+    if (saved == null) return _loadDashboard();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _refresh().then((_) {}, onError: (_) {});
+    });
+    return saved;
   }
 
   Future<_DashboardData> _getDashboardFuture({bool force = false}) =>
@@ -133,7 +144,7 @@ class _SalesManagerDashboardScreenState
             ..hideCurrentSnackBar()
             ..showSnackBar(
               const SnackBar(
-                content: Text('Failed to check in. Please try again.'),
+                content: Text('Failed to log in. Please try again.'),
               ),
             );
         }
@@ -145,7 +156,7 @@ class _SalesManagerDashboardScreenState
     setState(() => _isCheckingIn = false);
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(const SnackBar(content: Text('Checked in successfully.')));
+      ..showSnackBar(const SnackBar(content: Text('Logged in successfully.')));
   }
 
   Future<void> _refresh() async {
@@ -262,7 +273,7 @@ class _SalesManagerDashboardScreenState
                     )
                   : const Icon(Icons.login_rounded, size: 20),
               label: Text(
-                _isCheckingIn ? 'Checking in' : 'Check In',
+                _isCheckingIn ? 'Logging in' : 'Login',
                 style: AppTextStyles.bodyStrong.copyWith(
                   color: AppColors.surface,
                 ),

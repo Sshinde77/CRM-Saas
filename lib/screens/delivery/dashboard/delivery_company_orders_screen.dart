@@ -1,3 +1,4 @@
+import '../../../widgets/app_image.dart';
 import '../../../widgets/live_screen.dart';
 import '../../../models/list_pagination.dart';
 import '../../../widgets/list_pagination_bar.dart';
@@ -80,12 +81,12 @@ class _DeliveryCompanyOrdersScreenState
 
   Future<void> _refresh() async {
     final request = _loadOrders();
-    setState(() => _future = request);
+    setState(() { _future = request; });
     await request;
   }
 
   void _applyFilters() {
-    setState(() => _future = _loadOrders());
+    setState(() { _future = _loadOrders(); });
   }
 
   @override
@@ -531,8 +532,7 @@ class _CustomerAvatar extends StatelessWidget {
       ),
       child: url.isEmpty
           ? fallback
-          : Image.network(
-              url,
+          : Image(image: appImage(url),
               fit: BoxFit.cover,
               errorBuilder: (_, _, _) => fallback,
             ),

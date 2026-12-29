@@ -1,3 +1,4 @@
+import '../../../widgets/app_image.dart';
 import 'package:flutter/material.dart';
 
 import '../../../widgets/app_skeleton.dart';
@@ -2907,8 +2908,7 @@ class _DeliveryImage extends StatelessWidget {
         height: size,
         child: url.trim().isEmpty
             ? placeholder
-            : Image.network(
-                url,
+            : Image(image: appImage(url),
                 fit: fit,
                 errorBuilder: (_, _, _) => placeholder,
               ),
@@ -2947,8 +2947,7 @@ class _CustomerAvatar extends StatelessWidget {
       decoration: BoxDecoration(color: backgroundColor, shape: BoxShape.circle),
       child: url.isEmpty
           ? fallback
-          : Image.network(
-              url,
+          : Image(image: appImage(url),
               fit: BoxFit.cover,
               errorBuilder: (_, error, stackTrace) => fallback,
             ),

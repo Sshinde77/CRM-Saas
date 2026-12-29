@@ -1,3 +1,5 @@
+import '../../../widgets/live_screen.dart';
+import '../../../widgets/saved_first.dart';
 import '../../../models/list_pagination.dart';
 import '../../../widgets/list_pagination_bar.dart';
 import 'package:flutter/material.dart';
@@ -25,7 +27,13 @@ class InventoryScreen extends StatefulWidget {
   State<InventoryScreen> createState() => _InventoryScreenState();
 }
 
-class _InventoryScreenState extends State<InventoryScreen> {
+class _InventoryScreenState extends State<InventoryScreen>
+    with LiveScreen, SavedFirst {
+  @override
+  bool get visible => true;
+  @override
+  Future<void> reloadVisible() => _loadInventory();
+
   final _pagination = ListPagination();
 
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
@@ -224,33 +232,20 @@ class _InventoryScreenState extends State<InventoryScreen> {
     super.dispose();
   }
 
-  Future<void> _loadInventory() async {
-    if (_isLoading) return;
-    setState(() {
-      _isLoading = true;
-      _errorMessage = null;
-    });
-    try {
-      final raw = await _apiProvider!.fetchStockBoard(
-        search: _query.trim().isEmpty ? null : _query.trim(),
-      );
-      if (!mounted) return;
-      final items = raw
+  Future<void> _loadInventory() {
+    final search = _query.trim();
+    return loadSavedFirst(
+      view: search,
+      fetch: () => _apiProvider!.fetchStockBoard(
+        search: search.isEmpty ? null : search,
+      ),
+      show: (raw) => _items = raw
           .map((json) => _InventoryItem.fromJson(json))
           .where((i) => i.name.isNotEmpty)
-          .toList();
-      setState(() {
-        _items = items;
-        _isLoading = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _isLoading = false;
-        // Keep existing items on error so the list stays visible.
-        if (_items.isEmpty) _errorMessage = e.toString();
-      });
-    }
+          .toList(),
+      loading: (value) => _isLoading = value,
+      failed: (error) => _errorMessage = error?.toString(),
+    );
   }
 
   // ---- Derived data ----

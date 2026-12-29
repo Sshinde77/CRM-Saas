@@ -1,4 +1,6 @@
-﻿import '../../../models/list_pagination.dart';
+﻿import '../../../widgets/app_image.dart';
+import '../../../widgets/live_screen.dart';
+import '../../../models/list_pagination.dart';
 import '../../../widgets/list_pagination_bar.dart';
 import 'package:flutter/material.dart';
 import '../../../widgets/app_skeleton.dart';
@@ -23,7 +25,13 @@ class AdminUserListScreen extends StatefulWidget {
   State<AdminUserListScreen> createState() => _AdminUserListScreenState();
 }
 
-class _AdminUserListScreenState extends State<AdminUserListScreen> {
+class _AdminUserListScreenState extends State<AdminUserListScreen>
+    with LiveScreen {
+  @override
+  bool get visible => true;
+  @override
+  Future<void> reloadVisible() async => _refreshUsers();
+
   final _pagination = ListPagination();
   Future<void> _changeListPage() async {
     if (_pagination.isLoading) return;
@@ -59,7 +67,18 @@ class _AdminUserListScreenState extends State<AdminUserListScreen> {
   @override
   void initState() {
     super.initState();
-    _usersFuture = _apiService.fetchUsers(pagination: _pagination);
+    _usersFuture = _savedThenFresh();
+  }
+
+  Future<List<AppUser>> _savedThenFresh() async {
+    Future<List<AppUser>> fetch() =>
+        _apiService.fetchUsers(pagination: _pagination);
+    final saved = await ApiService.peek(fetch);
+    if (saved == null) return fetch();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _refreshUsers();
+    });
+    return saved;
   }
 
   @override
@@ -443,7 +462,8 @@ class _AdminUserListScreenState extends State<AdminUserListScreen> {
                         ],
                       ),
                       const SizedBox(height: 14),
-                      if (snapshot.connectionState == ConnectionState.waiting)
+                      if (snapshot.connectionState == ConnectionState.waiting &&
+                          !snapshot.hasData)
                         const AppPageSkeleton(rows: 7, showHeader: false)
                       else if (snapshot.hasError)
                         _buildUsersError(snapshot.error.toString())
@@ -756,8 +776,7 @@ class _AdminUserListScreenState extends State<AdminUserListScreen> {
                 child: ClipOval(
                   child: avatarUrl == null
                       ? _avatarFallback(displayName)
-                      : Image.network(
-                          avatarUrl,
+                      : Image(image: appImage(avatarUrl),
                           fit: BoxFit.cover,
                           errorBuilder: (context, error, stackTrace) {
                             return _avatarFallback(displayName);

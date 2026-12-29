@@ -7,6 +7,10 @@ class EndOfDaySession {
 
   /// `draft | pending | confirmed` from the server; empty on older backends.
   final String loadStatus;
+
+  /// `pending | approved | rejected` for the closure request, else empty.
+  final String approvalStatus;
+  final String rejectionReason;
   final List<EndOfDayStockItem> items;
 
   const EndOfDaySession({
@@ -17,7 +21,12 @@ class EndOfDaySession {
     required this.status,
     required this.items,
     this.loadStatus = '',
+    this.approvalStatus = '',
+    this.rejectionReason = '',
   });
+
+  bool get isPendingApproval => approvalStatus == 'pending';
+  bool get isRejected => approvalStatus == 'rejected';
 
   factory EndOfDaySession.fromJson(Map<String, dynamic> json) {
     final nested = _readMap(json, const [
@@ -67,6 +76,11 @@ class EndOfDaySession {
         'loadStatus',
       ]).toLowerCase(),
       items: items.map(EndOfDayStockItem.fromJson).toList(),
+      approvalStatus: closureApprovalStatus(source),
+      rejectionReason: _readString(source, const [
+        'rejection_reason',
+        'rejectionReason',
+      ]),
     );
   }
 
@@ -78,8 +92,71 @@ class EndOfDaySession {
       vehicleType: vehicleType,
       status: status,
       loadStatus: loadStatus,
+      approvalStatus: approvalStatus,
+      rejectionReason: rejectionReason,
       items: nextItems,
     );
+  }
+}
+
+/// Reads the closure approval state from a session. Empty on a backend that
+/// does not send one.
+String closureApprovalStatus(Map<String, dynamic> json) {
+  final value = _readString(json, const [
+    'approval_status',
+    'approvalStatus',
+    'closure_status',
+  ]).toLowerCase();
+  final status = _readString(json, const ['status']).toLowerCase();
+  if (value == 'pending' ||
+      value == 'pending_approval' ||
+      status == 'pending_approval') {
+    return 'pending';
+  }
+  return value == 'approved' || value == 'rejected' ? value : '';
+}
+
+/// One product line of a closure request, as the approver checks it.
+class ClosureLine {
+  final String productName;
+  final double? returned;
+  final double? remaining;
+
+  /// Kept on the vehicle for deliveries still open. Null on older submissions.
+  final double? held;
+  final double? expected;
+
+  /// Stays on the vehicle after approval.
+  final double? leftOnVehicle;
+
+  const ClosureLine({
+    required this.productName,
+    this.returned,
+    this.remaining,
+    this.held,
+    this.expected,
+    this.leftOnVehicle,
+  });
+
+  static List<ClosureLine> fromSession(Map<String, dynamic> session) {
+    final closure = session['closure'];
+    final rows = closure is Map ? closure['items'] : null;
+    if (rows is! List) return const [];
+    return [
+      for (final row in rows.whereType<Map<String, dynamic>>())
+        ClosureLine(
+          productName: _readString(row, const ['product_name', 'name']),
+          returned: _readNullableDouble(row, const ['returned_qty']),
+          remaining: _readNullableDouble(row, const ['remaining_qty']),
+          held: _readNullableDouble(row, const [
+            'held_for_open_deliveries_qty',
+          ]),
+          expected: _readNullableDouble(row, const ['expected_return_qty']),
+          leftOnVehicle: _readNullableDouble(row, const [
+            'left_on_vehicle_qty',
+          ]),
+        ),
+    ];
   }
 }
 
@@ -95,6 +172,10 @@ class EndOfDayStockItem {
   final double returnedQuantity;
   final double expectedClosingQuantity;
 
+  /// Stock kept on the vehicle for open deliveries. Zero when the server does
+  /// not say, and then only the server can work it out.
+  final double heldQuantity;
+
   const EndOfDayStockItem({
     required this.id,
     required this.productId,
@@ -106,6 +187,7 @@ class EndOfDayStockItem {
     required this.deliveredQuantity,
     required this.returnedQuantity,
     required this.expectedClosingQuantity,
+    this.heldQuantity = 0,
   });
 
   factory EndOfDayStockItem.fromJson(Map<String, dynamic> json) {
@@ -185,8 +267,20 @@ class EndOfDayStockItem {
       deliveredQuantity: delivered,
       returnedQuantity: returned,
       expectedClosingQuantity: expected < 0 ? 0 : expected,
+      heldQuantity:
+          _readNullableDouble(json, const ['held_for_open_deliveries_qty']) ??
+          0,
     );
   }
+
+  /// The pre-filled return: what is left, less what open deliveries need.
+  double get suggestedReturn {
+    final value = returnableQuantity - heldQuantity;
+    return value < 0 ? 0 : value;
+  }
+
+  /// Loaded + extra - delivered: what should still come back.
+  double get returnableQuantity => expectedClosingQuantity + returnedQuantity;
 
   EndOfDayStockItem copyWithReturn(double returned) {
     final expected =
@@ -202,6 +296,7 @@ class EndOfDayStockItem {
       deliveredQuantity: deliveredQuantity,
       returnedQuantity: returned,
       expectedClosingQuantity: expected < 0 ? 0 : expected,
+      heldQuantity: heldQuantity,
     );
   }
 }

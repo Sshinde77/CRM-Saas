@@ -1,19 +1,38 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 
+import '../services/api_service.dart';
+
 final appPages = RouteObserver<PageRoute<dynamic>>();
 mixin LiveScreen<T extends StatefulWidget> on State<T> implements RouteAware {
   PageRoute<dynamic>? _page;
   Timer? _timer;
   late final AppLifecycleListener _life;
   bool _updating = false;
+  Timer? _changeDelay;
   bool get visible;
   Future<void> reloadVisible();
   @override
   void initState() {
     super.initState();
-    _life = AppLifecycleListener(onResume: _update);
-    _timer = Timer.periodic(const Duration(seconds: 45), (_) => _update());
+    _life = AppLifecycleListener(onResume: _refreshFromServer);
+    _timer = Timer.periodic(
+      const Duration(seconds: 45),
+      (_) => _refreshFromServer(),
+    );
+    ApiService.dataChanges.addListener(_onDataChanged);
+  }
+
+  void _refreshFromServer() {
+    if (_page?.isCurrent != true) return;
+    ApiService.markCacheStale();
+    _update();
+  }
+
+  // Several changes close together cause one reload.
+  void _onDataChanged() {
+    _changeDelay?.cancel();
+    _changeDelay = Timer(const Duration(milliseconds: 400), _update);
   }
 
   @override
@@ -59,6 +78,8 @@ mixin LiveScreen<T extends StatefulWidget> on State<T> implements RouteAware {
     appPages.unsubscribe(this);
     _life.dispose();
     _timer?.cancel();
+    _changeDelay?.cancel();
+    ApiService.dataChanges.removeListener(_onDataChanged);
     super.dispose();
   }
 }

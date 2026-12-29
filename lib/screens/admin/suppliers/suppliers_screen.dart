@@ -1,6 +1,9 @@
+import '../../../widgets/live_screen.dart';
+import '../../../widgets/saved_first.dart';
 import '../../../models/list_pagination.dart';
 import '../../../widgets/list_pagination_bar.dart';
 import 'package:flutter/material.dart';
+import 'supplier_detail_screen.dart';
 import '../../../widgets/app_skeleton.dart';
 
 import 'package:crm_saas/core/theme/app_text_styles.dart';
@@ -18,9 +21,14 @@ class SuppliersScreen extends StatefulWidget {
   State<SuppliersScreen> createState() => _SuppliersScreenState();
 }
 
-class _SuppliersScreenState extends State<SuppliersScreen> {
+class _SuppliersScreenState extends State<SuppliersScreen>
+    with LiveScreen, SavedFirst {
+  @override
+  bool get visible => true;
+  @override
+  Future<void> reloadVisible() => _loadSuppliers();
+
   final _pagination = ListPagination();
-  int _listRequest = 0;
   Future<void> _changeListPage() async {
     if (_pagination.isLoading) return;
     setState(() => _pagination.isLoading = true);
@@ -83,41 +91,34 @@ class _SuppliersScreenState extends State<SuppliersScreen> {
     super.dispose();
   }
 
-  Future<void> _loadSuppliers() async {
-    final listRequest = ++_listRequest;
-    _pagination.filter(
-      [_searchController.text, _selectedTab, _selectedCategory].join('|'),
-    );
-    setState(() {
-      _isLoading = true;
-      _errorMessage = null;
-    });
-    try {
-      final items = await _apiProvider.fetchSuppliers(pagination: _pagination);
-      final suppliers = items.map(_SupplierRecord.fromJson).toList();
-      final categories =
-          suppliers
-              .map((supplier) => supplier.category)
-              .where((category) => category.trim().isNotEmpty)
-              .toSet()
-              .toList()
-            ..sort();
-      if (!mounted || listRequest != _listRequest) return;
-      setState(() {
+  Future<void> _loadSuppliers() {
+    final filters = [
+      _searchController.text,
+      _selectedTab,
+      _selectedCategory,
+    ].join('|');
+    _pagination.filter(filters);
+    return loadSavedFirst(
+      view: '$filters|${_pagination.page}|${_pagination.pageSize}',
+      fetch: () => _apiProvider.fetchSuppliers(pagination: _pagination),
+      show: (items) {
+        final suppliers = items.map(_SupplierRecord.fromJson).toList();
+        final categories =
+            suppliers
+                .map((supplier) => supplier.category)
+                .where((category) => category.trim().isNotEmpty)
+                .toSet()
+                .toList()
+              ..sort();
         _suppliers = suppliers;
         _categories = ['All categories', ...categories];
         if (!_categories.contains(_selectedCategory)) {
           _selectedCategory = 'All categories';
         }
-        _isLoading = false;
-      });
-    } catch (error) {
-      if (!mounted || listRequest != _listRequest) return;
-      setState(() {
-        _errorMessage = error.toString();
-        _isLoading = false;
-      });
-    }
+      },
+      loading: (value) => _isLoading = value,
+      failed: (error) => _errorMessage = error?.toString(),
+    );
   }
 
   List<_SupplierRecord> _filteredSuppliers() {
@@ -491,7 +492,23 @@ class _SuppliersScreenState extends State<SuppliersScreen> {
     );
   }
 
+  Future<void> _openSupplier(_SupplierRecord supplier) async {
+    if (supplier.raw.isEmpty) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => SupplierDetailScreen(supplier: supplier.raw),
+      ),
+    );
+  }
+
   Widget _supplierRow(_SupplierRecord supplier) {
+    return InkWell(
+      onTap: () => _openSupplier(supplier),
+      child: _supplierRowContent(supplier),
+    );
+  }
+
+  Widget _supplierRowContent(_SupplierRecord supplier) {
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
@@ -618,6 +635,13 @@ class _SuppliersScreenState extends State<SuppliersScreen> {
   }
 
   Widget _supplierCard(_SupplierRecord supplier) {
+    return InkWell(
+      onTap: () => _openSupplier(supplier),
+      child: _supplierCardContent(supplier),
+    );
+  }
+
+  Widget _supplierCardContent(_SupplierRecord supplier) {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(16),
@@ -824,6 +848,8 @@ class _TableHead extends StatelessWidget {
 }
 
 class _SupplierRecord {
+  /// The server row, shown on the detail screen.
+  final Map<String, dynamic> raw;
   final String name;
   final String category;
   final String contact;
@@ -835,6 +861,7 @@ class _SupplierRecord {
   final Color statusBg;
 
   const _SupplierRecord({
+    this.raw = const {},
     required this.name,
     required this.category,
     required this.contact,
@@ -850,6 +877,7 @@ class _SupplierRecord {
     final active = _boolValue(json['is_active']);
     final status = active ? 'active' : 'inactive';
     return _SupplierRecord(
+      raw: json,
       name: _readString(json, const ['name'], fallback: '-'),
       category: _readString(json, const ['category'], fallback: 'Others'),
       contact: _readString(json, const [

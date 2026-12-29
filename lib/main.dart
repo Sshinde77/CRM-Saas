@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -67,14 +69,46 @@ Future<void> main() async {
       (defaultTargetPlatform == TargetPlatform.android ||
           defaultTargetPlatform == TargetPlatform.iOS);
   await ApiService.restorePersistedAuthState();
+  if (isMobile) await _startCrashReporting();
   final savedRole = AppRole.fromRaw(ApiService.savedRole);
   if (savedRole == AppRole.superAdmin) {
     await ApiService.clearLocalAuthState();
   }
+  if (isMobile) await ApiService.enableOfflineCache();
   if (isMobile && (ApiService.accessToken ?? '').trim().isNotEmpty) {
     unawaited(PushNotificationService.instance.registerForSignedInUser());
   }
   runApp(const MyApp());
+}
+
+/// Reports crashes in release builds. Only the error type and stack trace are
+/// sent: messages can contain customer data.
+Future<void> _startCrashReporting() async {
+  if (!kReleaseMode) return;
+  try {
+    if (Firebase.apps.isEmpty) await Firebase.initializeApp();
+    final crashlytics = FirebaseCrashlytics.instance;
+    void report(Object error, StackTrace? stack, {bool fatal = false}) {
+      unawaited(
+        crashlytics.recordError(
+          error.runtimeType.toString(),
+          stack,
+          fatal: fatal,
+        ),
+      );
+    }
+
+    FlutterError.onError = (details) {
+      FlutterError.presentError(details);
+      report(details.exception, details.stack);
+    };
+    PlatformDispatcher.instance.onError = (error, stack) {
+      report(error, stack, fatal: true);
+      return true;
+    };
+  } catch (_) {
+    // The app must start even if crash reporting is unavailable.
+  }
 }
 
 class MyApp extends StatelessWidget {

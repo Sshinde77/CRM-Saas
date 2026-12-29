@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../constants/customer_options.dart';
 
 import '../../../widgets/app_skeleton.dart';
 
@@ -8,6 +9,8 @@ import '../../../constants/app_colors.dart';
 import '../../../core/theme/app_text_styles.dart';
 import '../../../models/customer_activity_models.dart';
 import '../../../models/customer_model.dart';
+import '../../../models/customer_overview.dart';
+import '../../../core/roles/app_role.dart';
 import '../../../providers/api_provider.dart';
 import '../../../widgets/customer_avatar.dart';
 import '../../../widgets/sales_manager/sales_manager_shared_shell.dart';
@@ -17,6 +20,7 @@ import '../../admin/customers/add_customer_screen.dart';
 import '../../shared/payment_collection_screen.dart';
 import '../orders/create_delivery_order_screen.dart';
 import '../orders/delivery_customer_order_detail_screen.dart';
+import '../deliveries/delivery_detail_screen.dart';
 import '../../sales_manager/visits/sales_manager_visits_screen.dart';
 
 class DeliveryCustomerDetailScreen extends StatefulWidget {
@@ -37,20 +41,13 @@ class DeliveryCustomerDetailScreen extends StatefulWidget {
 class _DeliveryCustomerDetailScreenState
     extends State<DeliveryCustomerDetailScreen> {
   ApiProvider? _api;
-  CustomerModel? _customer;
-  CustomerLedger? _ledger;
-  List<CustomerOrderRecord> _orders = const [];
-  List<CustomerPaymentRecord> _payments = const [];
-  List<CustomerVisitRecord> _visits = const [];
+  CustomerOverview? _data;
+  DateTime? _loadedAt;
   bool _loading = true;
   String? _error;
   int _tab = 0;
 
-  @override
-  void initState() {
-    super.initState();
-    _customer = widget.initialCustomer;
-  }
+  CustomerModel? get _customer => _data?.customer ?? widget.initialCustomer;
 
   @override
   void didChangeDependencies() {
@@ -66,40 +63,11 @@ class _DeliveryCustomerDetailScreenState
       _error = null;
     });
     try {
-      final customer = await _api!.fetchCustomerById(widget.customerId);
-      CustomerLedger? ledger;
-      var orders = <CustomerOrderRecord>[];
-      var payments = <CustomerPaymentRecord>[];
-      var visits = <CustomerVisitRecord>[];
-      await Future.wait([
-        () async {
-          try {
-            ledger = await _api!.fetchCustomerLedger(customer.id);
-          } catch (_) {}
-        }(),
-        () async {
-          try {
-            orders = await _api!.fetchCustomerOrders(customer.id);
-          } catch (_) {}
-        }(),
-        () async {
-          try {
-            payments = await _api!.fetchCustomerPayments(customer.id);
-          } catch (_) {}
-        }(),
-        () async {
-          try {
-            visits = await _api!.fetchCustomerVisits(customer.id);
-          } catch (_) {}
-        }(),
-      ]);
+      final data = await _api!.fetchCustomerOverview(widget.customerId);
       if (!mounted) return;
       setState(() {
-        _customer = customer;
-        _ledger = ledger;
-        _orders = orders;
-        _payments = payments;
-        _visits = visits;
+        _data = data;
+        _loadedAt = DateTime.now();
         _loading = false;
       });
     } catch (error) {
@@ -108,6 +76,80 @@ class _DeliveryCustomerDetailScreenState
         _error = error.toString();
         _loading = false;
       });
+      if (_data != null) _showMessage('Could not refresh. $_error');
+    }
+  }
+
+  void _showMessage(String message) {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  bool get _isDeliveryPartner =>
+      AppRole.fromRaw((_api!.currentUser ?? _api!.authMe?.user)?.role) ==
+      AppRole.delivery;
+
+  /// Delivery partners get 403 on some actions; other roles keep every button
+  /// and let the server decide.
+  bool _allowed(String module, String action) =>
+      !_isDeliveryPartner || _api!.can(module, action);
+
+  void _openOrder(CustomerOverviewOrder order) {
+    if (_allowed('sales_orders', 'view')) {
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => DeliveryCustomerOrderDetailScreen(
+            orderId: order.id,
+            initialProgressStatus: order.fulfillment == '-'
+                ? order.status
+                : order.fulfillment,
+          ),
+        ),
+      );
+      return;
+    }
+    final profile = _api!.currentUser ?? _api!.authMe?.user;
+    final partnerId = profile?.deliveryPartnerId ?? profile?.id;
+    final deliveryId = order.deliveryId;
+    if (deliveryId != null && order.deliveryPartnerId == partnerId) {
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => DeliveryDetailScreen(deliveryId: deliveryId),
+        ),
+      );
+      return;
+    }
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      backgroundColor: AppColors.surface,
+      isScrollControlled: true,
+      builder: (_) => _OrderSummarySheet(order: order),
+    );
+  }
+
+  Future<void> _openDocument(CustomerDocument document) async {
+    var current = document;
+    // Document links are signed and expire after an hour.
+    final age = DateTime.now().difference(_loadedAt ?? DateTime.now());
+    if (age > const Duration(minutes: 55)) {
+      await _load();
+      if (!mounted) return;
+      current =
+          _data?.documents
+              .where((item) => item.fileId == document.fileId)
+              .firstOrNull ??
+          document;
+    }
+    final uri = Uri.tryParse(current.url ?? '');
+    if (uri == null || !uri.hasScheme) {
+      _showMessage('This document is not available.');
+      return;
+    }
+    if (!await launchUrl(uri, mode: LaunchMode.externalApplication) &&
+        mounted) {
+      _showMessage('Could not open this document.');
     }
   }
 
@@ -132,9 +174,9 @@ class _DeliveryCustomerDetailScreenState
     );
   }
 
-  void _openCreateOrder() {
+  Future<void> _openCreateOrder() async {
     final customerId = _customer?.id ?? widget.customerId;
-    Navigator.of(context).push(
+    await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => CreateDeliveryOrderScreen(
           initialCustomerId: customerId,
@@ -142,15 +184,17 @@ class _DeliveryCustomerDetailScreenState
         ),
       ),
     );
+    if (mounted) await _load();
   }
 
-  void _openCreateCollection() {
+  Future<void> _openCreateCollection() async {
     final customerId = _customer?.id ?? widget.customerId;
-    Navigator.of(context).push(
+    await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => PaymentCollectionScreen(initialCustomerId: customerId),
       ),
     );
+    if (mounted) await _load();
   }
 
   Future<void> _openCreateVisit() async {
@@ -163,10 +207,10 @@ class _DeliveryCustomerDetailScreenState
     if (saved != null && mounted) await _load();
   }
 
-  void _openEditCustomer() {
+  Future<void> _openEditCustomer() async {
     final customer = _customer;
     if (customer == null) return;
-    Navigator.of(context).push(
+    await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => AddCustomerScreen(
           customerId: customer.id,
@@ -174,12 +218,14 @@ class _DeliveryCustomerDetailScreenState
         ),
       ),
     );
+    if (mounted) await _load();
   }
 
   @override
   Widget build(BuildContext context) {
-    final scaler = MediaQuery.textScalerOf(context)
-        .clamp(minScaleFactor: 0.9, maxScaleFactor: 1.2);
+    final scaler = MediaQuery.textScalerOf(
+      context,
+    ).clamp(minScaleFactor: 0.9, maxScaleFactor: 1.2);
     final customer = _customer;
     return MediaQuery(
       data: MediaQuery.of(context).copyWith(textScaler: scaler),
@@ -208,8 +254,11 @@ class _DeliveryCustomerDetailScreenState
                 Expanded(
                   child: _loading && customer == null
                       ? const AppPageSkeleton(rows: 5)
-                      : _error != null && customer == null
-                      ? _ErrorState(message: _error!, onRetry: _load)
+                      : customer == null || (_error != null && _data == null)
+                      ? _ErrorState(
+                          message: _error ?? 'Customer not found',
+                          onRetry: _load,
+                        )
                       : RefreshIndicator(
                           color: AppColors.deliveryGreen,
                           onRefresh: _load,
@@ -225,7 +274,7 @@ class _DeliveryCustomerDetailScreenState
                                   child: Column(
                                     children: [
                                       _ProfileCard(
-                                        customer: customer!,
+                                        customer: customer,
                                         photoUrl:
                                             customer.profilePhotoUrl ??
                                             widget
@@ -238,16 +287,16 @@ class _DeliveryCustomerDetailScreenState
                                       _MetricsSection(
                                         child: _Metrics(
                                           sales:
-                                              _ledger?.summary.totalBilled ??
+                                              _data?.totalBilled ??
                                               customer.totalBilled
                                                   ?.toDouble() ??
                                               0,
                                           pending:
-                                              _ledger?.summary.outstanding ??
+                                              _data?.outstanding ??
                                               customer.outstanding
                                                   ?.toDouble() ??
                                               0,
-                                          orders: _orders.length,
+                                          orders: _data?.totalOrders ?? 0,
                                         ),
                                       ),
                                       const SizedBox(height: 12),
@@ -274,7 +323,8 @@ class _DeliveryCustomerDetailScreenState
   }
 
   Widget _tabBody(CustomerModel customer) {
-    if (_loading) {
+    final data = _data;
+    if (data == null) {
       return AppSkeleton(
         child: Column(
           children: List.generate(
@@ -297,34 +347,17 @@ class _DeliveryCustomerDetailScreenState
               onPressed: _openCreateOrder,
             ),
             const SizedBox(height: 12),
-            _orders.isEmpty
-                ? const _EmptyState(
-                    icon: Icons.receipt_long_outlined,
-                    label: 'No data present',
-                  )
-                : Column(
-                    children: _orders
-                        .map(
-                          (order) => _OrderTile(
-                            order: order,
-                            onTap: order.id.trim().isEmpty
-                                ? null
-                                : () => Navigator.of(context).push(
-                                    MaterialPageRoute(
-                                      builder: (_) =>
-                                          DeliveryCustomerOrderDetailScreen(
-                                            orderId: order.id,
-                                            initialProgressStatus:
-                                                order.fulfillment == '-'
-                                                ? order.status
-                                                : order.fulfillment,
-                                          ),
-                                    ),
-                                  ),
-                          ),
-                        )
-                        .toList(),
-                  ),
+            if (data.orders.isEmpty)
+              const _EmptyState(
+                icon: Icons.receipt_long_outlined,
+                label: 'No data present',
+              )
+            else
+              for (final order in data.orders)
+                _OrderTile(
+                  order: order,
+                  onTap: order.id.isEmpty ? null : () => _openOrder(order),
+                ),
           ],
         );
       case 1:
@@ -336,47 +369,68 @@ class _DeliveryCustomerDetailScreenState
               onPressed: _openCreateCollection,
             ),
             const SizedBox(height: 12),
-            _payments.isEmpty
-                ? const _EmptyState(
-                    icon: Icons.payments_outlined,
-                    label: 'No data present',
-                  )
-                : Column(
-                    children: _payments
-                        .map((e) => _PaymentTile(payment: e))
-                        .toList(),
-                  ),
+            if (data.pendingInvoices.isEmpty && data.payments.isEmpty)
+              const _EmptyState(
+                icon: Icons.payments_outlined,
+                label: 'No data present',
+              ),
+            if (data.pendingInvoices.isNotEmpty) ...[
+              _ListHeading('Pending', _money(data.pendingTotal)),
+              for (final invoice in data.pendingInvoices)
+                _InvoiceTile(invoice: invoice),
+            ],
+            if (data.payments.isNotEmpty) ...[
+              const _ListHeading('Collected'),
+              for (final payment in data.payments)
+                _PaymentTile(payment: payment),
+            ],
           ],
         );
       case 2:
         return Column(
           children: [
-            _TabActionButton(
-              label: 'Create Visit',
-              icon: Icons.add_location_alt_rounded,
-              onPressed: _openCreateVisit,
-            ),
-            const SizedBox(height: 12),
-            _visits.isEmpty
-                ? const _EmptyState(
-                    icon: Icons.route_outlined,
-                    label: 'No data present',
-                  )
-                : Column(
-                    children: _visits.map((e) => _VisitTile(visit: e)).toList(),
-                  ),
+            if (_allowed('visits', 'create')) ...[
+              _TabActionButton(
+                label: 'Create Visit',
+                icon: Icons.add_location_alt_rounded,
+                onPressed: _openCreateVisit,
+              ),
+              const SizedBox(height: 12),
+            ],
+            if (data.visits.isEmpty)
+              const _EmptyState(
+                icon: Icons.route_outlined,
+                label: 'No data present',
+              )
+            else
+              for (final visit in data.visits) _VisitTile(visit: visit),
           ],
         );
       default:
         return Column(
           children: [
-            _TabActionButton(
-              label: 'Edit Customer',
-              icon: Icons.edit_rounded,
-              onPressed: _openEditCustomer,
-            ),
-            const SizedBox(height: 12),
+            if (_allowed('customers', 'edit')) ...[
+              _TabActionButton(
+                label: 'Edit Customer',
+                icon: Icons.edit_rounded,
+                onPressed: _openEditCustomer,
+              ),
+              const SizedBox(height: 12),
+            ],
             _CustomerInfo(customer: customer),
+            if (data.documents.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              const _ListHeading('Documents'),
+              for (final document in data.documents)
+                _RecordTile(
+                  icon: Icons.attach_file_rounded,
+                  title: document.name,
+                  subtitle: _title(document.documentType ?? '-'),
+                  amount: '',
+                  status: document.hasUrl ? 'View' : 'Unavailable',
+                  onTap: document.hasUrl ? () => _openDocument(document) : null,
+                ),
+            ],
           ],
         );
     }
@@ -432,6 +486,7 @@ class _ProfileCard extends StatelessWidget {
               name: business,
               photoUrl: photoUrl,
               size: 112,
+              previewOnTap: true,
             ),
           ),
           const SizedBox(height: 14),
@@ -753,17 +808,88 @@ class _ActivityPanel extends StatelessWidget {
 }
 
 class _OrderTile extends StatelessWidget {
-  final CustomerOrderRecord order;
+  final CustomerOverviewOrder order;
   final VoidCallback? onTap;
   const _OrderTile({required this.order, required this.onTap});
   @override
   Widget build(BuildContext context) => _RecordTile(
     icon: Icons.description_outlined,
     title: order.orderNumber,
-    subtitle: _dateTime(order.date),
+    subtitle: order.fulfilmentMethod == 'pickup'
+        ? '${_dateTime(order.date)}  •  Takeaway'
+        : _dateTime(order.date),
     amount: _money(order.total),
     status: order.fulfillment == '-' ? order.status : order.fulfillment,
     onTap: onTap,
+  );
+}
+
+class _InvoiceTile extends StatelessWidget {
+  final CustomerPendingInvoice invoice;
+  const _InvoiceTile({required this.invoice});
+  @override
+  Widget build(BuildContext context) => _RecordTile(
+    icon: Icons.receipt_outlined,
+    title: invoice.invoiceNumber,
+    subtitle: invoice.dueDate == null
+        ? _date(invoice.invoiceDate)
+        : '${_date(invoice.invoiceDate)}  •  Due ${_date(invoice.dueDate)}',
+    amount: _money(invoice.outstanding),
+    status: invoice.isOverdue ? 'overdue' : invoice.paymentStatus,
+  );
+}
+
+class _ListHeading extends StatelessWidget {
+  final String label;
+  final String? trailing;
+  const _ListHeading(this.label, [this.trailing]);
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 8),
+    child: Row(
+      children: [
+        Expanded(
+          child: Text(
+            label,
+            style: AppTextStyles.cardTitle.copyWith(
+              color: AppColors.deliveryInk,
+            ),
+          ),
+        ),
+        if (trailing != null)
+          Text(
+            trailing!,
+            style: AppTextStyles.bodyStrong.copyWith(
+              color: AppColors.deliveryInk,
+            ),
+          ),
+      ],
+    ),
+  );
+}
+
+class _OrderSummarySheet extends StatelessWidget {
+  final CustomerOverviewOrder order;
+  const _OrderSummarySheet({required this.order});
+  @override
+  Widget build(BuildContext context) => SafeArea(
+    child: SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      child: _InfoSection(
+        title: order.orderNumber,
+        icon: Icons.description_outlined,
+        rows: [
+          _InfoRow('Order Date', _dateTime(order.date)),
+          _InfoRow('Order Status', _title(order.status)),
+          _InfoRow('Delivery Status', _title(order.fulfillment)),
+          _InfoRow('Delivery Number', order.deliveryNumber),
+          _InfoRow('Total', _money(order.total)),
+          _InfoRow('Paid', _money(order.paidAmount)),
+          _InfoRow('Balance', _money(order.balance)),
+          _InfoRow('Payment Status', _title(order.paymentStatus)),
+        ],
+      ),
+    ),
   );
 }
 
@@ -916,7 +1042,12 @@ class _CustomerInfo extends StatelessWidget {
           _InfoRow('Contact Person', customer.contactPerson ?? customer.name),
           _InfoRow('Phone', customer.phone),
           _InfoRow('Email', customer.email),
-          _InfoRow('Category', customer.category),
+          _InfoRow(
+            'Customer Type',
+            matchOption(customer.customerType, customerTypeOptions) ??
+                customer.customerType,
+          ),
+          _InfoRow('Customer Category', customer.customerCategory),
         ],
       ),
       const SizedBox(height: 12),
@@ -1070,6 +1201,7 @@ class _EmptyState extends StatelessWidget {
         const SizedBox(height: 10),
         Text(
           label,
+          textAlign: TextAlign.center,
           style: AppTextStyles.secondaryStrong.copyWith(
             color: AppColors.textMuted,
           ),
@@ -1185,6 +1317,9 @@ String _title(String value) => value.trim().isEmpty || value == '-'
 
 Color _statusColor(String value) {
   final status = value.toLowerCase();
+  if (status == 'unpaid' || status == 'partial' || status == 'pending') {
+    return AppColors.textMuted;
+  }
   if (status.contains('deliver') ||
       status.contains('paid') ||
       status.contains('complete') ||

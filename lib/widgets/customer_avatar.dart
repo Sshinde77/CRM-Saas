@@ -3,17 +3,22 @@ import 'package:flutter/material.dart';
 
 import '../constants/app_colors.dart';
 import '../utils/product_image_url.dart';
+import 'image_preview.dart';
 
 class CustomerAvatar extends StatelessWidget {
   final String name;
   final String? photoUrl;
   final double size;
 
+  /// Opens the photo full screen when tapped.
+  final bool previewOnTap;
+
   const CustomerAvatar({
     super.key,
     required this.name,
     this.photoUrl,
     this.size = 40,
+    this.previewOnTap = false,
   });
 
   @override
@@ -42,7 +47,7 @@ class CustomerAvatar extends StatelessWidget {
     );
     final url = normalizeProductImageUrl(photoUrl);
     final bytes = productImageBytes(url);
-    return Semantics(
+    final avatar = Semantics(
       label: '$name profile photo',
       image: true,
       child: Container(
@@ -68,6 +73,11 @@ class CustomerAvatar extends StatelessWidget {
                 errorWidget: (ctx, url2, err) => fallback,
               ),
       ),
+    );
+    if (!previewOnTap || url == null) return avatar;
+    return GestureDetector(
+      onTap: () => showImagePreview(context, url, title: name),
+      child: avatar,
     );
   }
 }

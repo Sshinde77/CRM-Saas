@@ -9,7 +9,10 @@ import 'end_of_day_shared.dart';
 class ReconciliationSummary extends StatelessWidget {
   final List<ReconciliationLine> lines;
 
-  const ReconciliationSummary({super.key, required this.lines});
+  /// Replaces the default "Done" navigation.
+  final VoidCallback? onDone;
+
+  const ReconciliationSummary({super.key, required this.lines, this.onDone});
 
   @override
   Widget build(BuildContext context) {
@@ -83,12 +86,14 @@ class ReconciliationSummary extends StatelessWidget {
           width: double.infinity,
           height: 44,
           child: ElevatedButton.icon(
-            onPressed: () {
-              Navigator.of(context).pushNamedAndRemoveUntil(
-                AppRoutes.deliveryVehicleStock,
-                (route) => false,
-              );
-            },
+            onPressed:
+                onDone ??
+                () {
+                  Navigator.of(context).pushNamedAndRemoveUntil(
+                    AppRoutes.deliveryVehicleStock,
+                    (route) => false,
+                  );
+                },
             icon: const Icon(Icons.check_circle_outline_rounded, size: 18),
             label: const Text('Done'),
             style: ElevatedButton.styleFrom(

@@ -1,4 +1,8 @@
+import '../../../widgets/app_image.dart';
 import 'package:flutter/material.dart';
+import 'add_stock_sheet.dart';
+import '../../../models/end_of_day_return_models.dart';
+import '../end_of_day/end_of_day_return_screen.dart';
 import '../../../widgets/app_skeleton.dart';
 
 import 'package:crm_saas/core/theme/app_text_styles.dart';
@@ -35,6 +39,8 @@ class _DeliveryVehicleLoadingScreenState
 
   Future<void>? _future;
   List<_LoadingProduct> _catalogProducts = const [];
+  List<Map<String, dynamic>> _productRows = const [];
+  Map<String, dynamic>? _currentStock;
   List<_LoadingProduct> _products = const [];
   List<_LoadingItem> _items = [];
   List<_LoadableDelivery> _loadableDeliveries = const [];
@@ -186,6 +192,8 @@ class _DeliveryVehicleLoadingScreenState
             : 'Delivery Partner',
       );
       _catalogProducts = allProducts;
+      _productRows = productRows;
+      _currentStock = currentStock;
       _products = products;
       _loadableDeliveries = loadableDeliveries;
       _readiedDeliveryIds.clear();
@@ -445,6 +453,28 @@ class _DeliveryVehicleLoadingScreenState
     }
   }
 
+  /// Today's load has been submitted: no load, extra load or confirm.
+  bool get _awaitingApproval => _session?.isPendingApproval ?? false;
+
+  String? get _approvalNotice {
+    final stock = _currentStock;
+    if (stock == null) return null;
+    final session = _session;
+    if (closureApprovalStatus(stock) == 'pending') {
+      return session == null
+          ? 'An earlier load is still waiting for approval.'
+          : 'Waiting for approval. This load cannot be changed until an '
+                'Admin or Accountant reviews it.';
+    }
+    if (session?.approvalStatus == 'rejected') {
+      final reason = session!.rejectionReason;
+      return reason.isEmpty
+          ? 'Closure rejected. Check the quantities and close again.'
+          : 'Closure rejected: $reason';
+    }
+    return null;
+  }
+
   Future<void> _showAddLoadDialog() async {
     if (_catalogProducts.isEmpty) {
       _showMessage('No active products are available to add.');
@@ -455,12 +485,9 @@ class _DeliveryVehicleLoadingScreenState
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (_) => _StockAdjustmentSheet(
-        title: 'Add More Stock',
-        actionLabel: 'Add Stock',
-        products: _catalogProducts,
-        stockItems: _session?.items ?? const [],
-        mode: _AdjustmentMode.add,
+      builder: (_) => AddStockSheet(
+        service: provider.service,
+        productRows: _productRows,
       ),
     );
     if (quantities == null || quantities.values.every((value) => value <= 0)) {
@@ -476,19 +503,17 @@ class _DeliveryVehicleLoadingScreenState
       }
       await provider.addExtraVehicleStock(
         sessionId: session.id,
-        items: quantities.entries.where((entry) => entry.value > 0).map((
-          entry,
-        ) {
-          final matches = _catalogProducts.where(
-            (product) => product.id == entry.key,
-          );
-          final variantId = matches.isEmpty ? '' : matches.first.variantId;
-          return {
-            'product_id': entry.key,
-            if (variantId.isNotEmpty) 'variant_id': variantId,
-            'quantity': entry.value,
-          };
-        }).toList(),
+        items: [
+          for (final entry in quantities.entries)
+            if (entry.value > 0)
+              {
+                // Keys are "productId" or "productId::variantId".
+                'product_id': entry.key.split('::').first,
+                if (entry.key.contains('::'))
+                  'variant_id': entry.key.split('::').last,
+                'quantity': entry.value,
+              },
+        ],
       );
       // Extra stock is not confirmed until the partner confirms it again.
       await _loadInitialData();
@@ -521,51 +546,22 @@ class _DeliveryVehicleLoadingScreenState
     }
   }
 
-  Future<void> _showCloseTodayDialog() async {
-    final provider = ApiProviderScope.of(context);
-    final session = _session;
-    if (session == null || session.id.isEmpty) {
+  /// Closing goes through End of Day: returns are pre-filled, the stock is
+  /// counted, and the server decides whether approval is due.
+  Future<void> _closeToday() async {
+    final stock = _currentStock;
+    if (stock == null) {
       _showMessage('Vehicle stock session is unavailable.');
       return;
     }
-    final quantities = await showModalBottomSheet<Map<String, int>>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (_) => _StockAdjustmentSheet(
-        title: 'Return Products',
-        actionLabel: 'Submit',
-        products: session.items.map((item) => item.product).toList(),
-        stockItems: session.items,
-        mode: _AdjustmentMode.close,
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => EndOfDayReturnScreen(sessionData: stock),
       ),
     );
-    if (quantities == null) return;
-    setState(() => _isSubmitting = true);
-    try {
-      await provider.submitEndOfDayReturn(
-        sessionId: session.id,
-        items: session.items
-            .map(
-              (item) => {
-                'product_id': item.product.id,
-                'returned_qty': quantities[item.product.id] ?? 0,
-              },
-            )
-            .toList(),
-      );
-      if (!mounted) return;
-      setState(() {
-        _session = session.closedWithReturns(quantities);
-        _isSubmitting = false;
-      });
-      _showMessage('Vehicle stock closed successfully.');
-    } on ApiException catch (error) {
-      if (mounted) {
-        setState(() => _isSubmitting = false);
-        _showMessage(error.message);
-      }
-    }
+    if (!mounted) return;
+    final request = _loadInitialData();
+    setState(() { _future = request; });
   }
 
   void _showMessage(String message) {
@@ -604,7 +600,7 @@ class _DeliveryVehicleLoadingScreenState
                     color: AppColors.deliveryGreen,
                     onRefresh: () async {
                       final request = _loadInitialData();
-                      setState(() => _future = request);
+                      setState(() { _future = request; });
                       await request;
                     },
                     child: SingleChildScrollView(
@@ -633,10 +629,14 @@ class _DeliveryVehicleLoadingScreenState
                                   message: error,
                                   onRetry: () {
                                     final request = _loadInitialData();
-                                    setState(() => _future = request);
+                                    setState(() { _future = request; });
                                   },
                                 )
                               else ...[
+                                if (_approvalNotice != null) ...[
+                                  _InlineError(message: _approvalNotice!),
+                                  const SizedBox(height: 14),
+                                ],
                                 _DetailsCard(
                                   loadingDate: _loadingDate,
                                   deliveryPartner: _user.name,
@@ -656,7 +656,9 @@ class _DeliveryVehicleLoadingScreenState
                                   if (_loadableDeliveries.isNotEmpty)
                                     const SizedBox(height: 14),
                                 ],
-                                if (_loadableDeliveries.isNotEmpty)
+                                if (_awaitingApproval)
+                                  const SizedBox.shrink()
+                                else if (_loadableDeliveries.isNotEmpty)
                                   _ProductsCard(
                                     searchController: _searchController,
                                     quantityController: _quantityController,
@@ -697,7 +699,9 @@ class _DeliveryVehicleLoadingScreenState
                     ),
                   ),
                 ),
-                if (_loadableDeliveries.isNotEmpty)
+                if (_awaitingApproval)
+                  const SizedBox.shrink()
+                else if (_loadableDeliveries.isNotEmpty)
                   _BottomSummary(
                     totalUnits: _totalUnits,
                     productLines: _items.length,
@@ -709,7 +713,7 @@ class _DeliveryVehicleLoadingScreenState
                     busy: _isSubmitting,
                     onAddLoad: _showAddLoadDialog,
                     onConfirm: _loadStatus == 'confirmed' ? null : _confirmLoad,
-                    onCloseToday: _showCloseTodayDialog,
+                    onCloseToday: _closeToday,
                   ),
               ],
             );
@@ -1619,225 +1623,6 @@ class _ActiveBottomActions extends StatelessWidget {
   );
 }
 
-enum _AdjustmentMode { add, close }
-
-class _StockAdjustmentSheet extends StatefulWidget {
-  const _StockAdjustmentSheet({
-    required this.title,
-    required this.actionLabel,
-    required this.products,
-    required this.mode,
-    this.stockItems = const [],
-  });
-  final String title;
-  final String actionLabel;
-  final List<_LoadingProduct> products;
-  final List<_StockItem> stockItems;
-  final _AdjustmentMode mode;
-
-  @override
-  State<_StockAdjustmentSheet> createState() => _StockAdjustmentSheetState();
-}
-
-class _StockAdjustmentSheetState extends State<_StockAdjustmentSheet> {
-  final _search = TextEditingController();
-  final Map<String, TextEditingController> _controllers = {};
-  String _category = 'All';
-
-  @override
-  void dispose() {
-    _search.dispose();
-    for (final controller in _controllers.values) {
-      controller.dispose();
-    }
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final query = _search.text.trim().toLowerCase();
-    final categories =
-        widget.products
-            .map((product) => product.category)
-            .where((category) => category.isNotEmpty)
-            .toSet()
-            .toList()
-          ..sort();
-    final products = widget.products.where((product) {
-      final matchesCategory =
-          _category == 'All' || product.category == _category;
-      final matchesSearch =
-          query.isEmpty ||
-          product.name.toLowerCase().contains(query) ||
-          product.sku.toLowerCase().contains(query);
-      return matchesCategory && matchesSearch;
-    }).toList();
-    return SafeArea(
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(
-          16,
-          0,
-          16,
-          16 + MediaQuery.viewInsetsOf(context).bottom,
-        ),
-        child: SizedBox(
-          height: MediaQuery.sizeOf(context).height * 0.72,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                widget.title,
-                style: AppTextStyles.sectionHeading.copyWith(
-                  color: AppColors.deliveryInk,
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _search,
-                onChanged: (_) => setState(() {}),
-                style: AppTextStyles.secondary,
-                decoration: _inputDecoration(
-                  hint: 'Search products by name or SKU',
-                  icon: Icons.search_rounded,
-                ),
-              ),
-              const SizedBox(height: 10),
-              SizedBox(
-                height: 34,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  itemCount: categories.length + 1,
-                  separatorBuilder: (_, _) => const SizedBox(width: 8),
-                  itemBuilder: (context, index) {
-                    final category = index == 0 ? 'All' : categories[index - 1];
-                    final selected = category == _category;
-                    return ChoiceChip(
-                      label: Text(category),
-                      selected: selected,
-                      onSelected: (_) => setState(() => _category = category),
-                      visualDensity: VisualDensity.compact,
-                      selectedColor: AppColors.deliveryGreen,
-                      backgroundColor: const Color(0xFFF4F7F5),
-                      side: BorderSide.none,
-                      labelStyle: AppTextStyles.smallStrong.copyWith(
-                        color: selected ? Colors.white : AppColors.textMuted,
-                      ),
-                    );
-                  },
-                ),
-              ),
-              const SizedBox(height: 12),
-              Expanded(
-                child: ListView.separated(
-                  itemCount: products.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 8),
-                  itemBuilder: (context, index) {
-                    final product = products[index];
-                    final stock = widget.stockItems.where(
-                      (item) => item.product.id == product.id,
-                    );
-                    final stockItem = stock.isEmpty ? null : stock.first;
-                    final controller = _controllers.putIfAbsent(
-                      product.id,
-                      () => TextEditingController(),
-                    );
-                    return Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        border: Border.all(
-                          color: AppColors.deliverySurfaceBorder,
-                        ),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Row(
-                        children: [
-                          _ProductAvatar(product: product),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  product.name,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: AppTextStyles.bodyStrong,
-                                ),
-                                const SizedBox(height: 4),
-                                if (stockItem != null)
-                                  Row(
-                                    children: [
-                                      Expanded(
-                                        child: _TinyProductMetric(
-                                          label: 'Ordered',
-                                          value: _quantity(stockItem.ordered),
-                                        ),
-                                      ),
-                                      Expanded(
-                                        child: _TinyProductMetric(
-                                          label: 'Loaded',
-                                          value: _quantity(stockItem.loaded),
-                                        ),
-                                      ),
-                                      Expanded(
-                                        child: _TinyProductMetric(
-                                          label: 'Delivered',
-                                          value: _quantity(stockItem.delivered),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          SizedBox(
-                            width: 64,
-                            child: TextField(
-                              controller: controller,
-                              keyboardType: TextInputType.number,
-                              inputFormatters: [
-                                FilteringTextInputFormatter.digitsOnly,
-                              ],
-                              textAlign: TextAlign.center,
-                              decoration: InputDecoration(
-                                labelText: widget.mode == _AdjustmentMode.close
-                                    ? 'Returned'
-                                    : 'Add',
-                                isDense: true,
-                                border: const OutlineInputBorder(),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    );
-                  },
-                ),
-              ),
-              const SizedBox(height: 12),
-              SizedBox(
-                width: double.infinity,
-                height: 48,
-                child: FilledButton(
-                  onPressed: () => Navigator.of(context).pop({
-                    for (final entry in _controllers.entries)
-                      entry.key: int.tryParse(entry.value.text.trim()) ?? 0,
-                  }),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: AppColors.deliveryGreen,
-                  ),
-                  child: Text(widget.actionLabel),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _BottomSummary extends StatelessWidget {
   final int totalUnits;
   final int productLines;
@@ -2151,9 +1936,7 @@ class _ProductAvatar extends StatelessWidget {
               fit: BoxFit.contain,
               errorBuilder: (_, _, _) => fallback,
             )
-          : Image.network(
-              imageUrl,
-              headers: _productImageHeaders(imageUrl),
+          : Image(image: appImage(imageUrl, headers: _productImageHeaders(imageUrl)),
               fit: BoxFit.contain,
               errorBuilder: (_, _, _) => fallback,
             ),
@@ -2430,6 +2213,8 @@ class _StockSession {
     required this.items,
     required this.orderUnits,
     this.loadStatus = '',
+    this.approvalStatus = '',
+    this.rejectionReason = '',
   });
   final String id;
   final String vehicleNumber;
@@ -2437,6 +2222,13 @@ class _StockSession {
 
   /// `draft | pending | confirmed` from the server; empty on older backends.
   final String loadStatus;
+
+  /// `pending | approved | rejected` for the closure request, else empty.
+  final String approvalStatus;
+  final String rejectionReason;
+
+  /// Submitted for closing: nothing may change until it is reviewed.
+  bool get isPendingApproval => approvalStatus == 'pending';
   final DateTime? date;
   final List<_StockItem> items;
   final double orderUnits;
@@ -2502,6 +2294,8 @@ class _StockSession {
         'load_status',
         'loadStatus',
       ]).toLowerCase(),
+      approvalStatus: closureApprovalStatus(source),
+      rejectionReason: _readString(source, const ['rejection_reason']),
       items: items,
       orderUnits: explicitOrderUnits > 0
           ? explicitOrderUnits
@@ -2525,6 +2319,9 @@ class _StockSession {
     final today = DateTime(now.year, now.month, now.day);
     if (day.isAfter(today)) return true;
     if (day.isAtSameMomentAs(today)) return false;
+    // An earlier day's load waiting for approval does not hold up today's.
+    if (isPendingApproval) return true;
+    if (approvalStatus == 'rejected' && !isClosed) return false;
     return isClosed || totalRemaining <= 0;
   }
 
@@ -2537,21 +2334,6 @@ class _StockSession {
   double get totalRemaining =>
       items.fold(0, (sum, item) => sum + item.remaining);
 
-  _StockSession closedWithReturns(Map<String, int> returns) => _StockSession(
-    id: id,
-    vehicleNumber: vehicleNumber,
-    status: 'closed',
-    loadStatus: loadStatus,
-    date: date,
-    orderUnits: orderUnits,
-    items: items
-        .map(
-          (item) => item.copyWith(
-            returned: (returns[item.product.id] ?? 0).toDouble(),
-          ),
-        )
-        .toList(),
-  );
 }
 
 class _StockItem {

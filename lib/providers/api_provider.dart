@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import '../models/api_response.dart';
 import '../models/customer_activity_models.dart';
 import '../models/customer_model.dart';
+import '../models/customer_overview.dart';
 import '../models/delivery_detail_model.dart';
 import '../models/delivery_expense_model.dart';
 import '../models/app_user.dart';
@@ -252,6 +253,23 @@ class ApiProvider extends ChangeNotifier {
     } finally {
       _setLoading(false);
     }
+  }
+
+  /// Shows the profile saved on this device while the server one is loading.
+  void useSavedProfile(AuthMeResponse saved) {
+    _authMe = saved;
+    _currentUser = saved.user ?? _currentUser;
+    notifyListeners();
+  }
+
+  /// The server rejected the session: forget the signed-in user.
+  void forgetSession() {
+    _session = null;
+    _currentUser = null;
+    _confirmedShift = null;
+    _authMe = null;
+    _roles = null;
+    notifyListeners();
   }
 
   void resetRoleCatalog() {
@@ -594,6 +612,20 @@ class ApiProvider extends ChangeNotifier {
     return _apiService.createOrder(request: request);
   }
 
+  Future<Map<String, dynamic>> createOrderAndDeliver({
+    required Map<String, dynamic> request,
+    required String idempotencyKey,
+  }) {
+    return _apiService.createOrderAndDeliver(
+      request: request,
+      idempotencyKey: idempotencyKey,
+    );
+  }
+
+  Future<CustomerOverview> fetchCustomerOverview(String customerId) {
+    return _apiService.fetchCustomerOverview(customerId);
+  }
+
   Future<Map<String, dynamic>> updateOrder({
     required String orderId,
     required Map<String, dynamic> request,
@@ -672,6 +704,14 @@ class ApiProvider extends ChangeNotifier {
       items: items,
     );
   }
+
+  Future<void> reviewVehicleStockClosure({
+    required String sessionId,
+    String? rejectReason,
+  }) => _apiService.reviewVehicleStockClosure(
+    sessionId: sessionId,
+    rejectReason: rejectReason,
+  );
 
   Future<Map<String, dynamic>> submitEndOfDayReturn({
     required String sessionId,

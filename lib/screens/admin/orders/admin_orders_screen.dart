@@ -1,4 +1,7 @@
-﻿import '../../../models/list_pagination.dart';
+﻿import '../../../widgets/app_image.dart';
+import '../../../widgets/live_screen.dart';
+import '../../../widgets/saved_first.dart';
+import '../../../models/list_pagination.dart';
 import '../../../widgets/list_pagination_bar.dart';
 import 'package:flutter/material.dart';
 import '../../../widgets/app_skeleton.dart';
@@ -42,7 +45,13 @@ class AdminOrdersScreen extends StatefulWidget {
   State<AdminOrdersScreen> createState() => _AdminOrdersScreenState();
 }
 
-class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
+class _AdminOrdersScreenState extends State<AdminOrdersScreen>
+    with LiveScreen, SavedFirst {
+  @override
+  bool get visible => true;
+  @override
+  Future<void> reloadVisible() => _loadOrders();
+
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   final TextEditingController _searchController = TextEditingController();
   late ApiProvider _apiProvider;
@@ -268,38 +277,30 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
     });
   }
 
-  Future<void> _loadOrders() async {
-    setState(() {
-      _isLoading = true;
-      _errorMessage = null;
-    });
-
-    try {
-      final result = await _apiProvider.fetchPaginatedOrders(
-        page: _currentPage,
-        limit: _pageSize,
-        status: _selectedTabStatus,
-        search: _searchController.text.trim().isEmpty
-            ? null
-            : _searchController.text.trim(),
-      );
-      if (!mounted) return;
-      setState(() {
+  Future<void> _loadOrders() {
+    final search = _searchController.text.trim();
+    final page = _currentPage;
+    final limit = _pageSize;
+    final status = _selectedTabStatus;
+    return loadSavedFirst(
+      view: '$page|$limit|$status|$search',
+      fetch: () => _apiProvider.fetchPaginatedOrders(
+        page: page,
+        limit: limit,
+        status: status,
+        search: search.isEmpty ? null : search,
+      ),
+      show: (result) {
         _apiOrders = result.items.map(_OrderRecord.fromJson).toList();
         _currentPage = result.page <= 0 ? _currentPage : result.page;
         _pageSize = result.pageSize <= 0 ? _pageSize : result.pageSize;
         _totalItems = result.total;
         _totalPages = result.totalPages <= 0 ? 1 : result.totalPages;
         _hasNextPage = result.hasNextPage;
-        _isLoading = false;
-      });
-    } catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _errorMessage = error.toString();
-        _isLoading = false;
-      });
-    }
+      },
+      loading: (value) => _isLoading = value,
+      failed: (error) => _errorMessage = error?.toString(),
+    );
   }
 
   String? get _selectedTabStatus {
@@ -1742,8 +1743,7 @@ class _SalesCustomerAvatar extends StatelessWidget {
       decoration: BoxDecoration(color: background, shape: BoxShape.circle),
       child: url.isEmpty
           ? Icon(Icons.person_outline_rounded, color: foreground, size: 24)
-          : Image.network(
-              url,
+          : Image(image: appImage(url),
               fit: BoxFit.cover,
               errorBuilder: (_, error, stackTrace) => Icon(
                 Icons.person_outline_rounded,
@@ -2056,8 +2056,7 @@ class _CustomerAvatar extends StatelessWidget {
       ),
       child: url.isEmpty
           ? fallback
-          : Image.network(
-              url,
+          : Image(image: appImage(url),
               fit: BoxFit.cover,
               errorBuilder: (_, _, _) => fallback,
             ),

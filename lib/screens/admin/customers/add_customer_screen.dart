@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:csc_picker/csc_picker.dart';
 import 'package:flutter/material.dart';
+import '../../../constants/customer_options.dart';
 import '../../../widgets/app_skeleton.dart';
 
 import 'package:crm_saas/core/theme/app_text_styles.dart';
@@ -31,14 +32,6 @@ class AddCustomerScreen extends StatefulWidget {
 }
 
 class _AddCustomerScreenState extends State<AddCustomerScreen> {
-  static const List<String> _baseCustomerTypes = [
-    'Individual',
-    'Business',
-    'Government',
-    'Dealer',
-    'Distributor',
-    'Vendor',
-  ];
   static const List<String> _industryOptions = [
     'Food & Beverage',
     'Retail',
@@ -49,14 +42,6 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
     'Hospitality',
     'Manufacturing',
     'Services',
-  ];
-  static const List<String> _customerCategoryOptions = [
-    'Retail',
-    'Wholesale',
-    'Corporate',
-    'VIP',
-    'Dealer',
-    'Distributor',
   ];
   static const List<String> _customerStatusOptions = [
     'Active',
@@ -252,6 +237,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
     _apiProvider = ApiProviderScope.of(context);
     _usersFuture = _loadAssignableUsersForForm();
     _providerReady = true;
+    _loadOptions();
 
     if (widget.isEditMode && !_customerLoaded) {
       _loadCustomerForEdit();
@@ -445,10 +431,17 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
     _openingBalanceController.text = (customer.openingBalance ?? 0).toString();
     _categoryController.text = customer.category ?? '';
     _notesController.text = customer.notes ?? '';
-    _selectedType = _optionValueOrNull(customer.category, _baseCustomerTypes);
-    _selectedCustomerCategory = _optionValueOrNull(
-      customer.category,
-      _customerCategoryOptions,
+    // Older app builds stored the type in `category`, so fall back to it.
+    _selectedType =
+        matchOption(customer.customerType, customerTypeOptions) ??
+        // Older records kept the type in `category`. When the server sends a
+        // customer category, `category` repeats it and is not the type.
+        ((customer.customerCategory ?? '').isEmpty
+            ? matchOption(customer.category, customerTypeOptions)
+            : null);
+    _selectedCustomerCategory = matchOption(
+      customer.customerCategory,
+      customerCategoryOptions,
     );
     _isActive = customer.isActive ?? true;
     _selectedCustomerStatus = _isActive ? 'Active' : 'Inactive';
@@ -465,6 +458,8 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
       final picked = await _imagePicker.pickImage(
         source: ImageSource.gallery,
         imageQuality: 85,
+        maxWidth: 1600,
+        maxHeight: 1600,
       );
       if (picked == null || !mounted) return;
       final bytes = await picked.readAsBytes();
@@ -598,8 +593,26 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
     return null;
   }
 
+  Future<void> _loadOptions() async {
+    await loadCustomerOptions(_apiProvider.service);
+    if (!mounted) return;
+    setState(() {
+      // A saved value outside the built-in lists can be matched only now.
+      final customer = _loadedCustomer ?? widget.existingCustomer;
+      if (customer == null) return;
+      _selectedType ??= matchOption(
+        customer.customerType,
+        customerTypeOptions,
+      );
+      _selectedCustomerCategory ??= matchOption(
+        customer.customerCategory,
+        customerCategoryOptions,
+      );
+    });
+  }
+
   List<String> _typeOptions() {
-    final options = <String>[..._baseCustomerTypes];
+    final options = <String>[...customerTypeOptions];
     final current = _selectedType?.trim();
     if (current != null &&
         current.isNotEmpty &&
@@ -753,7 +766,8 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
     final deliveryAddress = _sameAsBilling
         ? billingAddress
         : _nullableText(_deliveryAddressController.text);
-    final category = _nullableText(_selectedType ?? _categoryController.text);
+    final customerType = _selectedType?.trim().toLowerCase();
+    final customerCategory = _selectedCustomerCategory;
     final notes = _nullableText(
       [
         _notesController.text.trim(),
@@ -797,7 +811,8 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
           mapLongitude: mapLocation?.longitude,
           assignedSalesOfficerId: selected?.id,
           creditLimit: creditLimit,
-          category: category,
+          customerType: customerType,
+          customerCategory: customerCategory,
           notes: notes,
           isActive: _isActive,
           gstCertificateId: _firstDocumentFileId('gst_certificate'),
@@ -834,7 +849,8 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
           assignedSalesOfficerId: selected?.id,
           creditLimit: creditLimit,
           openingBalance: openingBalance,
-          category: category,
+          customerType: customerType,
+          customerCategory: customerCategory,
           notes: notes,
           gstCertificateId: _firstDocumentFileId('gst_certificate'),
           panCardId: _firstDocumentFileId('pan_card'),
@@ -1535,7 +1551,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
             label: 'Customer Type *',
             value: _selectedType,
             hintText: 'Select customer type',
-            items: _baseCustomerTypes,
+            items: customerTypeOptions,
             onChanged: (value) {
               setState(() => _selectedType = value);
             },
@@ -1568,7 +1584,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
             label: 'Customer Category',
             value: _selectedCustomerCategory,
             hintText: 'Select customer category',
-            items: _customerCategoryOptions,
+            items: customerCategoryOptions,
             onChanged: (value) {
               setState(() => _selectedCustomerCategory = value);
             },

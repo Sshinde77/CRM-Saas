@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'widgets/live_screen.dart';
 import 'package:flutter/material.dart';
 
@@ -25,6 +27,7 @@ class _BeassuiteAppState extends State<BeassuiteApp> {
   static const double _maxWidthTextScale = 1.15;
 
   Future<void>? _authRestoreFuture;
+  final _navigator = GlobalKey<NavigatorState>();
 
   @override
   void initState() {
@@ -33,15 +36,51 @@ class _BeassuiteAppState extends State<BeassuiteApp> {
     // On app restart with a saved session, fetch user details so provider.currentUser
     // is populated before the dashboard tries to read it.
     if ((ApiService.accessToken ?? '').trim().isNotEmpty) {
-      _authRestoreFuture = _apiProvider
-          .fetchAuthMe()
-          .then<void>((_) {})
-          .catchError((_) {});
+      _authRestoreFuture = _restoreSession();
     }
+    ApiService.onSessionExpired = () {
+      _apiProvider.forgetSession();
+      _openAsRoot(const LoginScreen());
+    };
+  }
+
+  /// Opens with the saved profile when there is one and checks it with the
+  /// server in the background. Without one, waits for the server.
+  Future<void> _restoreSession() async {
+    final saved = await ApiService.peek(_apiProvider.service.fetchAuthMeDetails);
+    if (saved != null) {
+      _apiProvider.useSavedProfile(saved);
+      unawaited(_verifySavedProfile(saved.user?.role, saved.fullAccess));
+      return;
+    }
+    try {
+      await _apiProvider.fetchAuthMe();
+    } catch (_) {}
+  }
+
+  Future<void> _verifySavedProfile(String? role, bool fullAccess) async {
+    try {
+      final fresh = await _apiProvider.fetchAuthMe(force: true);
+      if (fresh == null ||
+          (fresh.user?.role == role && fresh.fullAccess == fullAccess)) {
+        return;
+      }
+      _openAsRoot(RoleHomeScreen.forRole(fresh.user?.role));
+    } catch (_) {
+      // Offline: keep the saved profile. The server still checks every request.
+    }
+  }
+
+  void _openAsRoot(Widget screen) {
+    _navigator.currentState?.pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => screen),
+      (_) => false,
+    );
   }
 
   @override
   void dispose() {
+    ApiService.onSessionExpired = null;
     _apiProvider.dispose();
     super.dispose();
   }
@@ -54,6 +93,7 @@ class _BeassuiteAppState extends State<BeassuiteApp> {
     return ApiProviderScope(
       notifier: _apiProvider,
       child: MaterialApp(
+        navigatorKey: _navigator,
         navigatorObservers: [appPages],
         debugShowCheckedModeBanner: false,
         title: 'Beassuite',

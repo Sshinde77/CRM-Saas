@@ -1,3 +1,4 @@
+import '../../../widgets/app_image.dart';
 import '../../../widgets/live_screen.dart';
 import '../../../models/list_pagination.dart';
 import '../../../widgets/list_pagination_bar.dart';
@@ -41,7 +42,11 @@ class AssignedDeliveriesScreen extends StatefulWidget {
 class _AssignedDeliveriesScreenState extends State<AssignedDeliveriesScreen>
     with LiveScreen {
   @override
-  bool get visible => widget.active && !_isLoading && _busyDeliveryIds.isEmpty;
+  bool get visible =>
+      widget.active &&
+      !_isLoading &&
+      !_isLoadingMore &&
+      _busyDeliveryIds.isEmpty;
   @override
   Future<void> reloadVisible() => _loadDeliveries();
   @override
@@ -75,6 +80,10 @@ class _AssignedDeliveriesScreenState extends State<AssignedDeliveriesScreen>
   final Set<String> _busyDeliveryIds = <String>{};
   List<_AssignedDelivery> _deliveries = const [];
   bool _isLoading = true;
+  // More pages or photos are still coming.
+  bool _isLoadingMore = false;
+  // _deliveries holds every page, so it is safe to keep on screen.
+  bool _hasFullList = false;
   bool _didStartLoad = false;
   String? _error;
   String _statusFilter = 'all';
@@ -110,7 +119,9 @@ class _AssignedDeliveriesScreenState extends State<AssignedDeliveriesScreen>
   Future<void> _loadDeliveries() async {
     final listRequest = ++_listRequest;
     setState(() {
-      _isLoading = true;
+      // A reload keeps the list on screen; the spinner is for the first load.
+      _isLoading = !_hasFullList;
+      _isLoadingMore = true;
       _error = null;
     });
 
@@ -123,6 +134,30 @@ class _AssignedDeliveriesScreenState extends State<AssignedDeliveriesScreen>
 
       if (deliveryPartnerId == null || deliveryPartnerId.isEmpty) {
         throw const _DeliveryListException('Delivery partner id is missing.');
+      }
+
+      if (!_hasFullList) {
+        // Show what was saved on this device while asking the server.
+        final saved = await ApiService.peek(() async {
+          final page = ListPagination()..pageSize = 100;
+          try {
+            final rows = await provider.fetchDeliveryPartnerDeliveries(
+              pagination: page,
+              deliveryPartnerId: deliveryPartnerId,
+            );
+            return rows.length >= page.total ? rows : null;
+          } finally {
+            page.dispose();
+          }
+        });
+        if (!mounted || listRequest != _listRequest) return;
+        if (saved != null && saved.isNotEmpty) {
+          setState(() {
+            _deliveries = saved.map(_AssignedDelivery.fromJson).toList();
+            _hasFullList = true;
+            _isLoading = false;
+          });
+        }
       }
 
       // Backend caps page_size at 100; fetch all pages to get every delivery.
@@ -141,6 +176,13 @@ class _AssignedDeliveriesScreenState extends State<AssignedDeliveriesScreen>
             );
           allRows.addAll(rows);
           fetchPagination.page += 1;
+          // First load: show each page as it arrives.
+          if (!_hasFullList && allRows.length < fetchPagination.total) {
+            setState(() {
+              _deliveries = allRows.map(_AssignedDelivery.fromJson).toList();
+              _isLoading = false;
+            });
+          }
         } while (allRows.length < fetchPagination.total &&
             fetchPagination.total > 0);
       } finally {
@@ -149,23 +191,50 @@ class _AssignedDeliveriesScreenState extends State<AssignedDeliveriesScreen>
 
       final rows = allRows;
       var deliveries = rows.map(_AssignedDelivery.fromJson).toList();
+      // Keep photos already found, so a reload does not flash initials.
+      final knownPhotos = {
+        for (final d in _deliveries) d.id: d.customerProfileImageUrl,
+      };
+      setState(() {
+        _deliveries = [
+          for (final d in deliveries)
+            d.customerProfileImageUrl.isEmpty &&
+                    (knownPhotos[d.id] ?? '').isNotEmpty
+                ? d.copyWith(customerProfileImageUrl: knownPhotos[d.id])
+                : d,
+        ];
+        _hasFullList = true;
+        _isLoading = false;
+      });
       deliveries = await _hydrateDeliveryCustomerPhotos(
         provider: provider,
         deliveryPartnerId: deliveryPartnerId,
-        deliveries: deliveries,
+        deliveries: _deliveries,
       );
       if (!mounted || listRequest != _listRequest) return;
       setState(() {
         _deliveries = deliveries;
-        _isLoading = false;
+        _isLoadingMore = false;
       });
     } catch (error) {
       if (!mounted || listRequest != _listRequest) return;
       setState(() {
-        _deliveries = const [];
-        _error = _cleanError(error);
         _isLoading = false;
+        _isLoadingMore = false;
+        if (!_hasFullList) {
+          _deliveries = const [];
+          _error = _cleanError(error);
+        }
       });
+      if (_hasFullList) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(
+              content: Text('Could not refresh. Showing saved data.'),
+            ),
+          );
+      }
     }
   }
 
@@ -1180,13 +1249,31 @@ class _DeliveryCard extends StatelessWidget {
                   Row(
                     children: [
                       Expanded(
-                        child: Text(
-                          delivery.formattedAmountDue,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: AppTextStyles.importantNumber.copyWith(
-                            color: AppColors.deliveryGreen,
-                            height: 1,
+                        // Scales down so both amounts stay readable beside the
+                        // action buttons on narrow phones.
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Row(
+                            children: [
+                              Text(
+                                delivery.formattedCardAmount,
+                                style: AppTextStyles.importantNumber.copyWith(
+                                  color: AppColors.deliveryGreen,
+                                  height: 1,
+                                ),
+                              ),
+                              if (delivery.formattedPendingAmount != null) ...[
+                                const SizedBox(width: 12),
+                                Text(
+                                  delivery.formattedPendingAmount!,
+                                  style: AppTextStyles.importantNumber.copyWith(
+                                    color: AppColors.deliveryRed,
+                                    height: 1,
+                                  ),
+                                ),
+                              ],
+                            ],
                           ),
                         ),
                       ),
@@ -1474,8 +1561,7 @@ class _CustomerAvatar extends StatelessWidget {
       decoration: BoxDecoration(color: background, shape: BoxShape.circle),
       child: url.isEmpty
           ? Icon(fallbackIcon, color: foreground, size: 24)
-          : Image.network(
-              url,
+          : Image(image: appImage(url),
               fit: BoxFit.cover,
               errorBuilder: (_, error, stackTrace) {
                 return Icon(fallbackIcon, color: foreground, size: 24);
@@ -1850,8 +1936,7 @@ class _AssignedDelivery {
   final String internalStatus;
   final DateTime? scheduledDate;
   final double amountDue;
-  // Order total from the list API (order_amount / total_amount). Used as a
-  // display fallback for delivered cards where amountDue is 0 (all collected).
+  // Order total from the list API (order_amount / total_amount).
   final double orderAmount;
   final int items;
   final String vehicleNumber;
@@ -2299,12 +2384,14 @@ class _AssignedDelivery {
     return '$hour:$minute $period';
   }
 
-  String get formattedAmountDue {
-    if (amountDue > 0) return _formatMoney(amountDue);
-    final isDelivered = status == 'delivered' || status == 'completed';
-    if (isDelivered && orderAmount > 0) return _formatMoney(orderAmount);
-    return _formatMoney(amountDue);
-  }
+  /// The order amount, or the amount due when the list has no order total.
+  String get formattedCardAmount =>
+      _formatMoney(orderAmount > 0 ? orderAmount : amountDue);
+
+  /// What is still to be paid. Null when nothing is due, or when the card
+  /// amount is already the amount due.
+  String? get formattedPendingAmount =>
+      orderAmount > 0 && amountDue > 0 ? _formatMoney(amountDue) : null;
 
   String get paymentLabel {
     if (paymentMode.isNotEmpty) {

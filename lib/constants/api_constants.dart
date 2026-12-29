@@ -95,6 +95,7 @@ class ApiEndpoints {
   static const String customersDocumentsTemplate =
       '/customers/{customer_id}/documents';
   static const String ordersList = '/orders';
+  static const String ordersCreateAndDeliver = '/orders/create-and-deliver';
   static const String ordersDetailTemplate = '/orders/{order_id}';
   static const String ordersPaymentsTemplate = '/orders/{order_id}/payments';
   static const String ordersPickupConfirmTemplate =
@@ -113,6 +114,8 @@ class ApiEndpoints {
   static const String deliveriesList = '/deliveries';
   static const String deliveriesPartners = '/deliveries/partners';
   static const String deliveryCollections = '/deliveries/collections';
+  static String deliveryCollectionReconcile(String id) =>
+      '/deliveries/collections/$id/reconcile';
   static const String deliveriesDetailTemplate =
       '/deliveries/by-id/{delivery_id}';
   static const String deliveriesChallanPdfTemplate =
@@ -137,6 +140,10 @@ class ApiEndpoints {
   static const String vehicleStockLoading = '/vehicle-stock/loading';
   static const String vehicleStockCurrentTemplate =
       '/vehicle-stock/current/{delivery_partner_id}';
+  static String vehicleStockApprove(String sessionId) =>
+      '/vehicle-stock/$sessionId/closure/approve';
+  static String vehicleStockReject(String sessionId) =>
+      '/vehicle-stock/$sessionId/closure/reject';
   static const String vehicleStockEndOfDayTemplate =
       '/vehicle-stock/{session_id}/end-of-day';
   static const String vehicleStockReconcileTemplate =
@@ -150,6 +157,7 @@ class ApiEndpoints {
   static const String vehiclesList = '/vehicles';
   static const String attendanceMe = '/attendance/me';
   static const String attendanceCheckIn = '/attendance/check-in';
+  static String attendanceRecord(String id) => '/attendance/$id';
   static const String leavesList = '/leaves';
   static const String leavesMe = '/leaves/me';
   static const String leaveDetailTemplate = '/leaves/{leave_id}';
@@ -165,6 +173,7 @@ class ApiEndpoints {
       '/quotations/{quotation_id}/convert-to-order';
   static const String warehousesList = '/warehouses';
   static const String suppliersList = '/suppliers';
+  static const String purchasesList = '/purchases';
   static const String categoriesList = '/categories';
   static const String brandsList = '/brands';
   static const String productsList = '/products';
@@ -198,6 +207,9 @@ class ApiEndpoints {
   static const String roles = rolesList;
   static const String customers = customersList;
   static const String users = usersList;
+
+  static String customersOverview(String customerId) =>
+      '${customersDetail(customerId)}/overview';
 
   static String customersDetail(String customerId) =>
       customersDetailTemplate.replaceFirst('{customer_id}', customerId);

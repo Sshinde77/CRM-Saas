@@ -1,4 +1,7 @@
+import '../../../widgets/app_image.dart';
 import 'package:flutter/material.dart';
+import '../../../widgets/customer_avatar.dart';
+import '../../../constants/customer_options.dart';
 import '../../../widgets/app_skeleton.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -669,8 +672,15 @@ class _CustomerDetailsScreenState extends State<CustomerDetailsScreen> {
             _FieldColumn(
               items: [
                 _FieldItem(
-                  label: 'Business Type',
-                  value: _displayText(customer.category),
+                  label: 'Customer Type',
+                  value: _displayText(
+                    matchOption(customer.customerType, customerTypeOptions) ??
+                        customer.customerType,
+                  ),
+                ),
+                _FieldItem(
+                  label: 'Customer Category',
+                  value: _displayText(customer.customerCategory),
                 ),
                 _FieldItem(
                   label: 'Industry',
@@ -1115,7 +1125,12 @@ class _HeaderCard extends StatelessWidget {
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        _CustomerAvatar(initials: customer.initials),
+                        CustomerAvatar(
+                          name: customer.name,
+                          photoUrl: customer.profilePhotoUrl,
+                          size: 78,
+                          previewOnTap: true,
+                        ),
                         const SizedBox(width: 16),
                         Expanded(child: infoSection),
                       ],
@@ -1125,50 +1140,18 @@ class _HeaderCard extends StatelessWidget {
               : Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    _CustomerAvatar(initials: customer.initials),
+                    CustomerAvatar(
+                          name: customer.name,
+                          photoUrl: customer.profilePhotoUrl,
+                          size: 78,
+                          previewOnTap: true,
+                        ),
                     const SizedBox(width: 18),
                     Expanded(child: infoSection),
                   ],
                 ),
         );
       },
-    );
-  }
-}
-
-class _CustomerAvatar extends StatelessWidget {
-  final String initials;
-
-  const _CustomerAvatar({required this.initials});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 78,
-      height: 78,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        gradient: const LinearGradient(
-          colors: [Color(0xFFF0F7E9), Color(0xFFE2EFD8)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: AppColors.primary.withValues(alpha: 0.08),
-            blurRadius: 18,
-            offset: const Offset(0, 8),
-          ),
-        ],
-      ),
-      alignment: Alignment.center,
-      child: Text(
-        initials,
-        style: AppTextStyles.cardTitle.copyWith(
-          color: AppColors.primary,
-          letterSpacing: 0.4,
-        ),
-      ),
     );
   }
 }
@@ -1950,8 +1933,7 @@ class _DocumentPreviewBody extends StatelessWidget {
     final url = _documentFileUrl(document);
 
     if (url != null && (document.isImage || document.hasFileId)) {
-      return Image.network(
-        url,
+      return Image(image: appImage(url),
         fit: BoxFit.contain,
         loadingBuilder: (context, child, progress) {
           if (progress == null) return child;

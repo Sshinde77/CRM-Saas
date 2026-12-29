@@ -177,6 +177,8 @@ class _GeneralInformationScreenState extends State<GeneralInformationScreen> {
       final picked = await _imagePicker.pickImage(
         source: ImageSource.gallery,
         imageQuality: 85,
+        maxWidth: 2000,
+        maxHeight: 2000,
       );
       if (picked == null || !mounted) return;
       final bytes = await picked.readAsBytes();

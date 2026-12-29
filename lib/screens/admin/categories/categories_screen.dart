@@ -1,3 +1,5 @@
+import '../../../widgets/live_screen.dart';
+import '../../../widgets/saved_first.dart';
 import '../../../models/list_pagination.dart';
 import '../../../widgets/list_pagination_bar.dart';
 import 'package:flutter/material.dart';
@@ -19,9 +21,14 @@ class CategoriesScreen extends StatefulWidget {
   State<CategoriesScreen> createState() => _CategoriesScreenState();
 }
 
-class _CategoriesScreenState extends State<CategoriesScreen> {
+class _CategoriesScreenState extends State<CategoriesScreen>
+    with LiveScreen, SavedFirst {
+  @override
+  bool get visible => true;
+  @override
+  Future<void> reloadVisible() => _loadCategories();
+
   final _pagination = ListPagination();
-  int _listRequest = 0;
   Future<void> _changeListPage() async {
     if (_pagination.isLoading) return;
     setState(() => _pagination.isLoading = true);
@@ -73,27 +80,16 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
     super.dispose();
   }
 
-  Future<void> _loadCategories() async {
-    final listRequest = ++_listRequest;
+  Future<void> _loadCategories() {
     _pagination.filter(_searchController.text);
-    setState(() {
-      _isLoading = true;
-      _errorMessage = null;
-    });
-    try {
-      final items = await _apiProvider.fetchCategories(pagination: _pagination);
-      if (!mounted || listRequest != _listRequest) return;
-      setState(() {
-        _categories = items.map(_categoryFromJson).toList();
-        _isLoading = false;
-      });
-    } catch (error) {
-      if (!mounted || listRequest != _listRequest) return;
-      setState(() {
-        _errorMessage = error.toString();
-        _isLoading = false;
-      });
-    }
+    return loadSavedFirst(
+      view:
+          '${_searchController.text}|${_pagination.page}|${_pagination.pageSize}',
+      fetch: () => _apiProvider.fetchCategories(pagination: _pagination),
+      show: (items) => _categories = items.map(_categoryFromJson).toList(),
+      loading: (value) => _isLoading = value,
+      failed: (error) => _errorMessage = error?.toString(),
+    );
   }
 
   List<CategoryRecord> _filteredCategories() {

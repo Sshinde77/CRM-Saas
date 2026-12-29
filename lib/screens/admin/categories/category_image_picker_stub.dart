@@ -7,6 +7,8 @@ Future<PickedCategoryImage?> pickCategoryImageImpl() async {
   final picked = await picker.pickImage(
     source: ImageSource.gallery,
     imageQuality: 85,
+    maxWidth: 1600,
+    maxHeight: 1600,
   );
   if (picked == null) return null;
   return PickedCategoryImage(

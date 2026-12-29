@@ -503,7 +503,7 @@ class _DayDetailsCard extends StatelessWidget {
           const SizedBox(height: 14),
           _DetailRow(
             icon: Icons.login_rounded,
-            label: 'Check in time',
+            label: 'Login Time',
             value: formatAttendanceTime(record?.officeCheckIn),
             color: AppColors.deliveryGreen,
           ),
@@ -521,7 +521,7 @@ class _DayDetailsCard extends StatelessWidget {
           ),
           _DetailRow(
             icon: Icons.logout_rounded,
-            label: 'Check out time',
+            label: 'Logout Time',
             value: formatAttendanceTime(record?.finalCheckOut),
             color: AppColors.deliveryBlue,
             isLast: true,

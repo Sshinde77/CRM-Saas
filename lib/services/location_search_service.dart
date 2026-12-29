@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 
@@ -108,7 +110,77 @@ class LocationSearchService {
     }
   }
 
+  static const _deviceGeocoder = MethodChannel('crm_saas/geocoder');
+  // "P97X+2GP, " style codes Google returns when a spot has no street address.
+  static final _plusCode = RegExp(r'^[0-9A-Z]{4,8}\+[0-9A-Z]{2,3}[,\s]*');
+
+  /// Android's Google geocoder; null when it is unavailable or has no answer.
+  Future<LocationSearchResult?> _deviceLookup(LatLng location) async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return null;
+    try {
+      final rows = await _deviceGeocoder
+          .invokeListMethod<Map<Object?, Object?>>('reverse', {
+            'latitude': location.latitude,
+            'longitude': location.longitude,
+          })
+          .timeout(const Duration(seconds: 6));
+      final found = (rows ?? const [])
+          .where((row) => _text(row['line']) != null)
+          .toList();
+      if (found.isEmpty) return null;
+      // Prefer a real street address over a plus code.
+      final row = found.firstWhere(
+        (row) =>
+            !_plusCode.hasMatch(_text(row['line'])!) &&
+            _text(row['postalCode']) != null,
+        orElse: () => found.first,
+      );
+      return _fromDevice(row, location);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  LocationSearchResult? _fromDevice(
+    Map<Object?, Object?> row,
+    LatLng location,
+  ) {
+    final line = _text(row['line'])!.replaceFirst(_plusCode, '').trim();
+    if (line.isEmpty) return null;
+    final city = _text(row['locality']) ?? _text(row['subAdminArea']);
+    final state = _text(row['adminArea']);
+    final postcode = _text(row['postalCode']);
+    final country = _text(row['country']);
+
+    // The form has separate City and Pincode fields, so the address line
+    // stops before "city, state pincode, country".
+    final parts = line.split(',').map((part) => part.trim()).toList();
+    final trailing = {
+      city,
+      state,
+      postcode,
+      country,
+      if (state != null && postcode != null) '$state $postcode',
+      if (city != null && postcode != null) '$city $postcode',
+    }.whereType<String>().map((part) => part.toLowerCase()).toSet();
+    while (parts.length > 1 && trailing.contains(parts.last.toLowerCase())) {
+      parts.removeLast();
+    }
+
+    return LocationSearchResult(
+      name: parts.first,
+      displayName: line,
+      location: location,
+      addressLine: parts.join(', '),
+      city: city,
+      postcode: postcode,
+    );
+  }
+
   Future<LocationSearchResult?> _reverseLookupRemote(LatLng location) async {
+    final device = await _deviceLookup(location);
+    if (device != null) return device;
+
     final response = await http
         .get(
           Uri.parse('$_baseUrl/reverse').replace(

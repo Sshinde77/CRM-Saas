@@ -43,12 +43,12 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.text('On Duty'), findsOneWidget);
-      expect(find.text('Check In'), findsNothing);
+      expect(find.text('Login'), findsNothing);
       await p.checkInAttendance('final_check_out');
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       expect(
-        find.text('Check-In: 09:30 AM\nCheck-Out: 06:15 PM'),
+        find.text('Login: 09:30 AM\nLogout: 06:15 PM'),
         findsOneWidget,
       );
       await tester.pumpWidget(const SizedBox());

@@ -1,3 +1,4 @@
+import '../../../widgets/app_image.dart';
 import 'package:flutter/material.dart';
 import '../../../widgets/app_skeleton.dart';
 import '../../../widgets/order_whatsapp_card.dart';
@@ -461,8 +462,7 @@ class _ProductRow extends StatelessWidget {
                   size: 22,
                   color: AppColors.textLightMuted,
                 )
-              : Image.network(
-                  imageUrl,
+              : Image(image: appImage(imageUrl),
                   fit: BoxFit.cover,
                   errorBuilder: (_, _, _) => const Icon(
                     Icons.inventory_2_outlined,

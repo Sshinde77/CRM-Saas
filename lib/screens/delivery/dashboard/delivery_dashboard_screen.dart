@@ -1,3 +1,4 @@
+import '../../../services/api_service.dart';
 import '../../../models/list_pagination.dart';
 import '../../../widgets/live_screen.dart';
 import 'package:cached_network_image/cached_network_image.dart';
@@ -64,8 +65,18 @@ class _DeliveryDashboardScreenState extends State<DeliveryDashboardScreen>
     super.didChangeDependencies();
     if (!_didStartLoad) {
       _didStartLoad = true;
-      _dashboardFuture = _getDashboardFuture();
+      _dashboardFuture = _savedThenFresh();
     }
+  }
+
+  /// Opens with the last saved figures and refreshes them right away.
+  Future<_DashboardData> _savedThenFresh() async {
+    final saved = await ApiService.peek(_loadDashboard);
+    if (saved == null) return _loadDashboard();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _refresh().then((_) {}, onError: (_) {});
+    });
+    return saved;
   }
 
   Future<_DashboardData> _getDashboardFuture({bool force = false}) =>
@@ -162,7 +173,7 @@ class _DeliveryDashboardScreenState extends State<DeliveryDashboardScreen>
             ..hideCurrentSnackBar()
             ..showSnackBar(
               const SnackBar(
-                content: Text('Failed to check in. Please try again.'),
+                content: Text('Failed to log in. Please try again.'),
               ),
             );
         }
@@ -175,7 +186,7 @@ class _DeliveryDashboardScreenState extends State<DeliveryDashboardScreen>
     setState(() => _isCheckingIn = false);
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(const SnackBar(content: Text('Checked in successfully.')));
+      ..showSnackBar(const SnackBar(content: Text('Logged in successfully.')));
   }
 
   @override
@@ -600,7 +611,7 @@ class _FloatingCheckInButton extends StatelessWidget {
             )
           : const Icon(Icons.login_rounded, size: 20),
       label: Text(
-        busy ? 'Checking in' : 'Check In',
+        busy ? 'Logging in' : 'Login',
         style: AppTextStyles.bodyStrong.copyWith(color: AppColors.surface),
       ),
     );
@@ -704,8 +715,8 @@ class _HeroSummaryCard extends StatelessWidget {
                                           ? (data.todayAttendance?.checkOut ==
                                                     null
                                                 ? 'On Duty'
-                                                : 'Checked out')
-                                          : 'Not checked in',
+                                                : 'Logged out')
+                                          : 'Not logged in',
                                       value: data.attendanceVerified
                                           ? data.checkInText
                                           : '—',
@@ -819,7 +830,7 @@ class _HeroSummaryCard extends StatelessWidget {
                             icon: data.isCheckedIn
                                 ? Icons.event_available_outlined
                                 : Icons.login_rounded,
-                            label: data.isCheckedIn ? 'Attendance' : 'Check In',
+                            label: data.isCheckedIn ? 'Attendance' : 'Login',
                             color: AppColors.deliveryBlue,
                             onTap: onPendingDeliveries,
                           ),

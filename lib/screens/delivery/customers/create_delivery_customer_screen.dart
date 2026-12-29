@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../constants/customer_options.dart';
 
 import 'package:crm_saas/core/theme/app_text_styles.dart';
 import 'package:flutter/services.dart';
@@ -13,6 +14,8 @@ import '../../../services/voice_customer_extraction_service.dart';
 import '../../../widgets/delivery/delivery_image_upload_field.dart';
 import '../../../widgets/delivery/delivery_top_bar.dart';
 import '../../../widgets/delivery/voice_input_sheet.dart';
+import '../../../widgets/sales_manager/sales_manager_shared_shell.dart';
+import '../orders/create_delivery_order_screen.dart';
 import 'customer_location_picker_screen.dart';
 
 class CreateDeliveryCustomerScreen extends StatefulWidget {
@@ -20,10 +23,14 @@ class CreateDeliveryCustomerScreen extends StatefulWidget {
     super.key,
     this.voiceTranscriptPicker,
     this.voiceExtractionService = const VoiceCustomerExtractionService(),
+    this.showGoToOrders = true,
   });
 
   final Future<String?> Function(BuildContext context)? voiceTranscriptPicker;
   final VoiceCustomerExtractionService voiceExtractionService;
+
+  /// False when this form only picks a customer for another screen.
+  final bool showGoToOrders;
 
   @override
   State<CreateDeliveryCustomerScreen> createState() =>
@@ -49,21 +56,29 @@ class _CreateDeliveryCustomerScreenState
   bool _pickingPhoto = false;
   bool _extractingVoice = false;
   String? _type;
+  String? _category;
   String? _error;
   String? _voiceReviewMessage;
   bool _saving = false;
+  bool _goingToOrders = false;
   PickedMapLocation? _pickedLocation;
   final Set<String> _autoFilledFields = <String>{};
   final Map<String, String> _voiceWarnings = <String, String>{};
   static const _green = AppColors.deliveryGreen;
-  static const _customerTypes = [
-    'General Trade',
-    'Retail',
-    'Wholesale',
-    'Distributor',
-    'Business',
-    'Individual',
-  ];
+
+  bool _optionsRequested = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_optionsRequested) return;
+    _optionsRequested = true;
+    final service = ApiProviderScope.maybeOf(context)?.service;
+    if (service == null) return;
+    loadCustomerOptions(service).then((_) {
+      if (mounted) setState(() {});
+    });
+  }
 
   @override
   void dispose() {
@@ -183,7 +198,11 @@ class _CreateDeliveryCustomerScreenState
     try {
       final result = await widget.voiceExtractionService.extract(
         transcript: transcript.trim(),
-        customerTypes: _customerTypes,
+        // Both lists, so a spoken "retail" or "wholesale" is understood too.
+        customerTypes: {
+          ...customerTypeOptions,
+          ...customerCategoryOptions,
+        }.toList(),
       );
       if (!mounted) return;
       _applyVoiceExtraction(result);
@@ -271,12 +290,18 @@ class _CreateDeliveryCustomerScreenState
       invalidMessage: 'Please enter a valid 6-digit pincode',
     );
 
-    final type = _mapCustomerType(result.customerType.value);
+    // One spoken word can name a type ("business") or a category ("retail").
+    final spoken = result.customerType.value;
+    final type = matchOption(spoken, customerTypeOptions);
+    final category = type == null
+        ? matchOption(spoken, customerCategoryOptions)
+        : null;
     if (result.customerType.wasSpoken) {
       warnings.remove('customerType');
-      if (type != null &&
+      if ((type != null || category != null) &&
           (result.customerType.isHigh || result.customerType.isMedium)) {
-        _type = type;
+        _type = type ?? _type;
+        _category = category ?? _category;
         filled.add('customerType');
         updated.add('customerType');
       } else {
@@ -295,31 +320,6 @@ class _CreateDeliveryCustomerScreenState
       _voiceReviewMessage =
           'We updated ${updated.length} field${updated.length == 1 ? '' : 's'} from what you said. Please review before submitting.';
     });
-  }
-
-  String? _mapCustomerType(String? value) {
-    final text = value?.trim().toLowerCase();
-    if (text == null || text.isEmpty) return null;
-    for (final type in _customerTypes) {
-      if (type.toLowerCase() == text) return type;
-    }
-    if (text.contains('retail') || text.contains('dukaan')) return 'Retail';
-    if (text.contains('whole')) return 'Wholesale';
-    if (text.contains('distrib')) return 'Distributor';
-    if (text.contains('business')) return 'Business';
-    if (text.contains('individual')) return 'Individual';
-    if (text.contains('general')) return 'General Trade';
-    return null;
-  }
-
-  String? get _apiCustomerType {
-    return switch (_type) {
-      'Retail' || 'General Trade' || 'Wholesale' => 'dealer',
-      'Distributor' => 'distributor',
-      'Business' => 'business',
-      'Individual' => 'individual',
-      _ => null,
-    };
   }
 
   void _showSnack(String message) {
@@ -427,11 +427,12 @@ class _CreateDeliveryCustomerScreenState
     ),
   );
 
-  Future<void> _save() async {
+  Future<void> _save({bool goToOrders = false}) async {
     if (_saving || _pickingPhoto || !_formKey.currentState!.validate()) return;
     FocusScope.of(context).unfocus();
     setState(() {
       _saving = true;
+      _goingToOrders = goToOrders;
       _error = null;
     });
     final address =
@@ -455,11 +456,11 @@ class _CreateDeliveryCustomerScreenState
           name: _shop.text.trim(),
           businessName: _shop.text.trim(),
           profileImageId: _uploadedPhoto?.fileId,
-          customerType: _apiCustomerType,
+          customerType: _type?.toLowerCase(),
+          customerCategory: _category,
           contactPerson: _contact.text.trim(),
           phone: _phone.text.trim(),
           gstNumber: _gst.text.trim().toUpperCase(),
-          category: _type,
           billingAddress: address,
           deliveryAddress: address,
           city: _city.text.trim(),
@@ -475,6 +476,23 @@ class _CreateDeliveryCustomerScreenState
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Customer created successfully.')),
       );
+      if (goToOrders) {
+        final assignPartner = isSalesManagerSession(context);
+        // This form stays underneath until the order screen closes, so the
+        // caller receives the customer only after the order flow is done.
+        final route = ModalRoute.of(context)!;
+        final navigator = Navigator.of(context);
+        await navigator.push(
+          MaterialPageRoute(
+            builder: (_) => CreateDeliveryOrderScreen(
+              initialCustomer: customer,
+              assignDeliveryPartner: assignPartner,
+            ),
+          ),
+        );
+        if (route.isActive) navigator.pop(customer);
+        return;
+      }
       Navigator.of(context).pop(customer);
     } catch (error) {
       if (!mounted) return;
@@ -615,7 +633,7 @@ class _CreateDeliveryCustomerScreenState
                                 fieldKey: 'customerType',
                               ),
                               isExpanded: true,
-                              items: _customerTypes
+                              items: customerTypeOptions
                                   .map(
                                     (type) => DropdownMenuItem(
                                       value: type,
@@ -636,6 +654,27 @@ class _CreateDeliveryCustomerScreenState
                                 'customerType',
                               ),
                               warning: _voiceWarnings['customerType'],
+                            ),
+                            _label('Customer Category'),
+                            DropdownButtonFormField<String>(
+                              key: ValueKey('category-$_category'),
+                              initialValue: _category,
+                              decoration: _decoration(
+                                'Select customer category',
+                              ),
+                              isExpanded: true,
+                              items: customerCategoryOptions
+                                  .map(
+                                    (category) => DropdownMenuItem(
+                                      value: category,
+                                      child: Text(category),
+                                    ),
+                                  )
+                                  .toList(),
+                              onChanged: _saving
+                                  ? null
+                                  : (value) =>
+                                        setState(() => _category = value),
                             ),
                             const SizedBox(height: 18),
                           ]),
@@ -719,32 +758,28 @@ class _CreateDeliveryCustomerScreenState
                             ),
                           ]),
                           const SizedBox(height: 8),
-                          FilledButton(
-                            onPressed: _canCreateCustomer ? _save : null,
-                            style: FilledButton.styleFrom(
-                              backgroundColor: _green,
-                              foregroundColor: AppColors.surface,
-                              minimumSize: const Size.fromHeight(52),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(10),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: _submitButton(
+                                  label: 'Create Customer',
+                                  color: _green,
+                                  busy: _saving && !_goingToOrders,
+                                  onPressed: _save,
+                                ),
                               ),
-                            ),
-                            child: _saving
-                                ? const SizedBox(
-                                    width: 22,
-                                    height: 22,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                      color: Colors.white,
-                                    ),
-                                  )
-                                : Text(
-                                    'CREATE CUSTOMER',
-                                    style: AppTextStyles.bodyStrong.copyWith(
-                                      color: AppColors.surface,
-                                      letterSpacing: 0.4,
-                                    ),
+                              if (widget.showGoToOrders) ...[
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: _submitButton(
+                                    label: 'Create & Go to Orders',
+                                    color: const Color(0xFF1565C0),
+                                    busy: _saving && _goingToOrders,
+                                    onPressed: () => _save(goToOrders: true),
                                   ),
+                                ),
+                              ],
+                            ],
                           ),
                         ],
                       ),
@@ -758,6 +793,32 @@ class _CreateDeliveryCustomerScreenState
       ),
     );
   }
+
+  Widget _submitButton({
+    required String label,
+    required Color color,
+    required bool busy,
+    required VoidCallback onPressed,
+  }) => FilledButton(
+    onPressed: _canCreateCustomer ? onPressed : null,
+    style: FilledButton.styleFrom(
+      backgroundColor: color,
+      foregroundColor: AppColors.surface,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      minimumSize: const Size.fromHeight(52),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+    ),
+    child: busy
+        ? const SizedBox(
+            width: 22,
+            height: 22,
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              color: Colors.white,
+            ),
+          )
+        : Text(label, textAlign: TextAlign.center),
+  );
 
   Widget _label(String title, {bool required = true}) => Padding(
     padding: const EdgeInsets.only(bottom: 7),

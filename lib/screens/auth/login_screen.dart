@@ -11,7 +11,6 @@ import '../../services/api_service.dart';
 import 'package:sign_in_with_apple/sign_in_with_apple.dart';
 import '../../services/apple_auth_service.dart';
 import '../../services/google_auth_service.dart';
-import '../../services/push_notification_service.dart';
 import '../shared/role_home_screen.dart';
 import 'register_screen.dart';
 import 'phone_otp_screen.dart';
@@ -363,26 +362,24 @@ class _LoginScreenState extends State<LoginScreen> {
                           if (!_phoneLoginUnavailable) _buildTabSwitcher(),
                           const SizedBox(height: 18),
                           if (!_isPhoneTab || _phoneLoginUnavailable) ...[
-                            const _FieldLabel('Email'),
+                            const _FieldLabel('Email or Username'),
                             const SizedBox(height: 8),
                             TextFormField(
                               controller: _emailController,
                               keyboardType: TextInputType.emailAddress,
+                              autocorrect: false,
                               style: const TextStyle(
                                 color: headingText,
                                 fontSize: 14,
                               ),
                               validator: (value) {
                                 if (value == null || value.trim().isEmpty) {
-                                  return 'Email is required';
-                                }
-                                if (!value.contains('@')) {
-                                  return 'Enter a valid email';
+                                  return 'Email or username is required';
                                 }
                                 return null;
                               },
                               decoration: _pillDecoration(
-                                hint: 'you@company.com',
+                                hint: 'you@company.com or username',
                               ),
                             ),
                             const SizedBox(height: 14),

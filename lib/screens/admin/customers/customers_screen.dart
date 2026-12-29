@@ -1,4 +1,6 @@
-﻿import '../../../models/list_pagination.dart';
+﻿import '../../../widgets/live_screen.dart';
+import '../../../widgets/saved_first.dart';
+import '../../../models/list_pagination.dart';
 import '../../../widgets/list_pagination_bar.dart';
 import 'dart:async';
 
@@ -39,9 +41,14 @@ class CustomersScreen extends StatefulWidget {
   State<CustomersScreen> createState() => _CustomersScreenState();
 }
 
-class _CustomersScreenState extends State<CustomersScreen> {
+class _CustomersScreenState extends State<CustomersScreen>
+    with LiveScreen, SavedFirst {
+  @override
+  bool get visible => true;
+  @override
+  Future<void> reloadVisible() => _loadCustomers();
+
   final _pagination = ListPagination();
-  int _listRequest = 0;
   Future<void> _changeListPage() async {
     if (_pagination.isLoading) return;
     setState(() => _pagination.isLoading = true);
@@ -92,42 +99,30 @@ class _CustomersScreenState extends State<CustomersScreen> {
     super.dispose();
   }
 
-  Future<void> _loadCustomers() async {
-    final listRequest = ++_listRequest;
-    _pagination.filter(
-      [_search, _category, _isActive, _assignedSalesOfficerId].join('|'),
-    );
+  Future<void> _loadCustomers() {
+    final filters = [
+      _search,
+      _category,
+      _isActive,
+      _assignedSalesOfficerId,
+    ].join('|');
+    _pagination.filter(filters);
     final assignedSalesOfficerId = widget.useSalesManagerShell
         ? _apiProvider.currentUser?.id
         : _assignedSalesOfficerId;
-
-    setState(() {
-      _isLoading = true;
-      _errorMessage = null;
-    });
-
-    try {
-      final customers = await _apiProvider.fetchCustomers(
+    return loadSavedFirst(
+      view: '$filters|${_pagination.page}|${_pagination.pageSize}',
+      fetch: () => _apiProvider.fetchCustomers(
         pagination: _pagination,
         search: _search,
         category: _category,
         isActive: _isActive,
         assignedSalesOfficerId: assignedSalesOfficerId,
-      );
-
-      if (!mounted || listRequest != _listRequest) return;
-      setState(() {
-        _customers = customers;
-        _isLoading = false;
-      });
-    } catch (error) {
-      if (!mounted || listRequest != _listRequest) return;
-      setState(() {
-        _customers = const [];
-        _isLoading = false;
-        _errorMessage = error.toString();
-      });
-    }
+      ),
+      show: (customers) => _customers = customers,
+      loading: (value) => _isLoading = value,
+      failed: (error) => _errorMessage = error?.toString(),
+    );
   }
 
   void _scheduleSearchReload(String value) {

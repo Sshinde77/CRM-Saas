@@ -1,6 +1,8 @@
+import '../../../widgets/app_image.dart';
 import 'dart:async';
 import '../../../models/list_pagination.dart';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter/material.dart';
 
@@ -10,7 +12,6 @@ import '../../../widgets/app_skeleton.dart';
 import '../../../constants/app_colors.dart';
 import '../../../core/theme/app_text_styles.dart';
 import '../../../models/customer_model.dart';
-import '../../../models/delivery_detail_model.dart';
 import '../../../models/app_user.dart';
 import '../../../models/auth_models.dart';
 import '../../../providers/api_provider.dart';
@@ -28,6 +29,8 @@ class CreateDeliveryOrderScreen extends StatefulWidget {
   final bool assignDeliveryPartner;
   final VoidCallback? onCreated;
   final String? initialCustomerId;
+  /// Preselects a customer that may not be in the loaded list yet.
+  final CustomerModel? initialCustomer;
 
   const CreateDeliveryOrderScreen({
     super.key,
@@ -35,6 +38,7 @@ class CreateDeliveryOrderScreen extends StatefulWidget {
     this.assignDeliveryPartner = false,
     this.onCreated,
     this.initialCustomerId,
+    this.initialCustomer,
   });
 
   @override
@@ -54,10 +58,11 @@ class _CreateDeliveryOrderScreenState extends State<CreateDeliveryOrderScreen> {
   final _discount = TextEditingController(text: '0');
   List<CustomerModel> _customers = [];
   List<_OrderProduct> _products = [];
+  final Set<String> _expanded = {};
   List<Map<String, dynamic>> _warehouses = [];
   List<AppUser> _deliveryPartners = [];
   Map<String, double> _stockByProductId = {};
-  CustomerModel? _customer;
+  late CustomerModel? _customer = widget.initialCustomer;
   String? _selectedWarehouseId = _allWarehousesId;
   String? _selectedPartnerId;
   String _query = '', _category = 'All', _payment = 'Cash';
@@ -69,8 +74,10 @@ class _CreateDeliveryOrderScreenState extends State<CreateDeliveryOrderScreen> {
   final _loadErrors = <String, String>{};
   final _loaded = <String>{};
   DateTime _orderDate = DateUtils.dateOnly(DateTime.now());
-  DateTime _deliveryDate = DateUtils.dateOnly(
-    DateTime.now().add(const Duration(days: 1)),
+  // Delivery partners usually hand goods over on the spot, so their orders
+  // start with today's date; office orders start with tomorrow.
+  late DateTime _deliveryDate = DateUtils.dateOnly(
+    DateTime.now().add(Duration(days: widget.assignDeliveryPartner ? 1 : 0)),
   );
 
   TextEditingController _quantityControllerFor(_OrderProduct product) {
@@ -126,8 +133,8 @@ class _CreateDeliveryOrderScreenState extends State<CreateDeliveryOrderScreen> {
     }
   }
 
-  List<Map<String, dynamic>> _catalog = [];
   int _stockSequence = 0;
+  final _pendingDelivery = _PendingDelivery();
   Future<List<Map<String, dynamic>>> _allPages(
     Future<List<Map<String, dynamic>>> Function(ListPagination) read,
   ) async {
@@ -174,39 +181,31 @@ class _CreateDeliveryOrderScreenState extends State<CreateDeliveryOrderScreen> {
         final rows = (await _allPages(
           (page) => api.fetchProducts(isActive: true, pagination: page),
         )).map((r) => Map<String, dynamic>.of(r)).toList();
-        final missing = rows
-            .where(
-              (row) =>
-                  (row['has_variants'] == true ||
-                      row['hasVariants'] == true ||
-                      (int.tryParse(
-                                '${row['variant_count'] ?? row['variants_count']}',
-                              ) ??
-                              0) >
-                          0) &&
-                  (row['variants'] is! List ||
-                      (row['variants'] as List).isEmpty) &&
-                  row['product_variants'] == null,
-            )
-            .toList();
-        // Only hydrate missing variant detail. Bound concurrency on large catalogues.
+        // Variant details are not always in the list response; fetch the
+        // missing ones a few at a time.
+        final missing = rows.where(_OrderProduct.needsVariantDetail).toList();
         for (var i = 0; i < missing.length; i += 4) {
           if (!mounted) return;
           await Future.wait(
             missing.skip(i).take(4).map((row) async {
-              final id = _OrderProduct.fromJson(row).id;
+              final id = _text(row, ['id', '_id', 'product_id']);
               if (id.isEmpty) return;
-              final details = await api.productForOrder(id);
-              final list = details['variants'] ?? details['product_variants'];
-              if (list is List) row['variants'] = list;
+              try {
+                final details = await api.productForOrder(id);
+                final list =
+                    details['variants'] ??
+                    details['variations'] ??
+                    details['product_variants'];
+                if (list is List) row['variants'] = list;
+              } catch (_) {}
             }),
           );
         }
-        if (mounted)
-          setState(() {
-            _catalog = rows;
-            _products = _OrderProduct.expandRows(rows, []);
-          });
+        final products = rows
+            .map(_OrderProduct.fromJson)
+            .where((p) => p.id.isNotEmpty)
+            .toList();
+        if (mounted) setState(() => _products = products);
       }),
       _loadSection('Warehouses', () async {
         final rows = await api.fetchWarehouses(isActive: true);
@@ -259,21 +258,30 @@ class _CreateDeliveryOrderScreenState extends State<CreateDeliveryOrderScreen> {
       final stockByProductId = <String, double>{};
       for (final row in rows) {
         final productId = _productIdFromStockRow(row);
-        final variant = _OrderProduct.variantKey(row);
-        final key = variant.isEmpty ? productId : '$productId::$variant';
-        final stock =
-            _OrderProduct.readStock(row) ??
-            (variant.isEmpty ? _stockFromRow(row) : null);
-        if (productId.isNotEmpty && stock != null) {
-          stockByProductId[key] = stock;
+        final stock = _stockFromRow(row);
+        if (productId.isEmpty) continue;
+        final rowVariant = _text(row, ['variant_id', 'variantId']);
+        if (stock != null) {
+          stockByProductId[rowVariant.isEmpty
+                  ? productId
+                  : '$productId::$rowVariant'] =
+              stock;
+        }
+        final nested = row['variants'] ?? row['variations'];
+        if (nested is List) {
+          for (final v in nested.whereType<Map>()) {
+            final vm = Map<String, dynamic>.from(v);
+            final vid = _text(vm, ['id', '_id', 'variant_id']);
+            final vStock = _OrderProduct.readStock(vm);
+            if (vid.isNotEmpty && vStock != null) {
+              stockByProductId['$productId::$vid'] = vStock;
+            }
+          }
         }
       }
       if (mounted) {
         setState(() {
           _stockByProductId = stockByProductId;
-          _products = _OrderProduct.expandRows(_catalog, rows);
-          final keys = _products.map((p) => p.id).toSet();
-          _quantities.removeWhere((key, _) => !keys.contains(key));
         });
       }
     } catch (error) {
@@ -454,7 +462,9 @@ class _CreateDeliveryOrderScreenState extends State<CreateDeliveryOrderScreen> {
   }
 
   List<_OrderProduct> get _selected =>
-      _products.where((p) => (_quantities[p.id] ?? 0) > 0).toList();
+      _lines.where((p) => (_quantities[p.id] ?? 0) > 0).toList();
+  List<_OrderProduct> get _lines =>
+      _products.expand((p) => p.isGroup ? p.variants : [p]).toList();
   double _unitPrice(_OrderProduct product) {
     final price = _priceInputs.containsKey(product.id)
         ? double.tryParse(_priceInputs[product.id]!)
@@ -635,6 +645,22 @@ class _CreateDeliveryOrderScreenState extends State<CreateDeliveryOrderScreen> {
       );
       return;
     }
+    var directPartner = _homeDelivery ? selectedPartner : null;
+    if (widget.assignDeliveryPartner) {
+      directPartner = null;
+    } else if (directPartner == null) {
+      final api = ApiProviderScope.of(context);
+      var profile = api.currentUser ?? api.authMe?.user;
+      if (profile == null) {
+        try {
+          profile = await api.fetchCurrentUserProfile();
+        } catch (_) {
+          // Normal order creation still works without the shortcut.
+        }
+        if (!mounted) return;
+      }
+      directPartner = _partnerFromProfile(profile);
+    }
     final placed = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         builder: (_) => _SalesOrderPreviewPage(
@@ -655,7 +681,8 @@ class _CreateDeliveryOrderScreenState extends State<CreateDeliveryOrderScreen> {
           paymentType: _payment,
           homeDelivery: _homeDelivery,
           deliveryPartner: _homeDelivery ? selectedPartner : null,
-          isDeliveryPartnerCreating: !widget.assignDeliveryPartner,
+          directPartner: directPartner,
+          pendingDelivery: _pendingDelivery,
           onOrderCreated: () {
             if (!mounted) return;
             setState(() {
@@ -855,7 +882,9 @@ class _CreateDeliveryOrderScreenState extends State<CreateDeliveryOrderScreen> {
                                                             >(
                                                               MaterialPageRoute(
                                                                 builder: (_) =>
-                                                                    const CreateDeliveryCustomerScreen(),
+                                                                    const CreateDeliveryCustomerScreen(
+                                                                      showGoToOrders: false,
+                                                                    ),
                                                               ),
                                                             ),
                                                       ),
@@ -1434,12 +1463,332 @@ class _CreateDeliveryOrderScreenState extends State<CreateDeliveryOrderScreen> {
     );
   }
 
+  // Product list only: keep text compact even when the phone's font size is
+  // set large, so names, SKUs and prices stay readable inside the cards.
+  Widget _productCard(_OrderProduct p) => MediaQuery.withClampedTextScaling(
+    minScaleFactor: 0.9,
+    maxScaleFactor: 1.0,
+    child: DefaultTextStyle.merge(
+      style: const TextStyle(fontSize: 13),
+      child: p.isGroup ? _variantGroup(p) : _productLine(p),
+    ),
+  );
+
+  Widget _variantGroup(_OrderProduct p) {
+    final open = _expanded.contains(p.id);
+    final inCart = p.variants.fold<int>(
+      0,
+      (n, v) => n + (_quantities[v.id] ?? 0),
+    );
+    double? total;
+    for (final v in p.variants) {
+      final stock = _warehouseStockFor(v);
+      if (stock != null) total = (total ?? 0) + stock;
+    }
+    final stockText = _stockLoading
+        ? 'Loading stock…'
+        : total == null
+        ? 'Stock checked on order'
+        : '${total.toStringAsFixed(total == total.truncateToDouble() ? 0 : 2)} total stock';
+    return Container(
+      key: ValueKey('order-product-${p.id}'),
+      margin: const EdgeInsets.only(bottom: 8),
+      decoration: BoxDecoration(
+        color: inCart > 0 ? _green.withValues(alpha: 0.05) : AppColors.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: inCart > 0 ? _green : AppColors.border),
+      ),
+      child: Column(
+        children: [
+          InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: () => setState(() {
+              if (!_expanded.remove(p.id)) _expanded.add(p.id);
+            }),
+            child: Padding(
+              padding: const EdgeInsets.all(10),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 56,
+                    height: 56,
+                    child: p.image.isEmpty
+                        ? const Icon(
+                            Icons.inventory_2_outlined,
+                            color: _green,
+                            size: 32,
+                          )
+                        : Image(image: appImage(p.image),
+                            fit: BoxFit.contain,
+                            errorBuilder: (_, error, stack) => const Icon(
+                              Icons.inventory_2_outlined,
+                              color: _green,
+                            ),
+                          ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(p.name, style: AppTextStyles.bodyStrong),
+                        const SizedBox(height: 2),
+                        Wrap(
+                          spacing: 8,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 1,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.blue.withValues(alpha: 0.1),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Text(
+                                '${p.variants.length} variants',
+                                style: AppTextStyles.small.copyWith(
+                                  color: Colors.blue.shade700,
+                                ),
+                              ),
+                            ),
+                            if (inCart > 0)
+                              Text(
+                                '$inCart added',
+                                style: AppTextStyles.smallStrong.copyWith(
+                                  color: _green,
+                                ),
+                              ),
+                          ],
+                        ),
+                        if (p.sku.isNotEmpty)
+                          Text(
+                            'SKU: ${p.sku}',
+                            style: AppTextStyles.small.copyWith(
+                              color: AppColors.textLightMuted,
+                            ),
+                          ),
+                        Text(
+                          stockText,
+                          style: AppTextStyles.small.copyWith(
+                            color: AppColors.deliveryGreen,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Icon(open ? Icons.expand_less : Icons.expand_more),
+                ],
+              ),
+            ),
+          ),
+          if (open)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 0, 8, 4),
+              child: Column(
+                children: [
+                  for (final v in p.variants) _productLine(v, nested: true),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _productLine(_OrderProduct p, {bool nested = false}) {
+    final quantity = _quantities[p.id] ?? 0;
+    final rawStock = _warehouseStockFor(p);
+    // Disable + when stock is known and cart already covers it.
+    final canAdd =
+        !_stockLoading &&
+        (rawStock == null || rawStock > 0 && quantity < rawStock);
+    return Container(
+      key: ValueKey('order-product-${p.id}'),
+      margin: EdgeInsets.only(bottom: nested ? 6 : 8),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: quantity > 0
+            ? _green.withValues(alpha: 0.05)
+            : AppColors.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: quantity > 0 ? _green : AppColors.border),
+      ),
+      child: Column(
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                width: nested ? 52 : 64,
+                height: nested ? 52 : 64,
+                child: p.image.isEmpty
+                    ? const Icon(
+                        Icons.inventory_2_outlined,
+                        color: _green,
+                        size: 40,
+                      )
+                    : Image(image: appImage(p.image),
+                        fit: BoxFit.contain,
+                        errorBuilder: (_, error, stack) => const Icon(
+                          Icons.inventory_2_outlined,
+                          color: _green,
+                        ),
+                      ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      p.label ?? p.name,
+                      style: AppTextStyles.bodyStrong.copyWith(fontSize: 14),
+                    ),
+                    if (p.sku.isNotEmpty)
+                      Text(
+                        'SKU: ${p.sku}',
+                        style: AppTextStyles.small.copyWith(
+                          color: AppColors.textLightMuted,
+                        ),
+                      ),
+                    const SizedBox(height: 3),
+                    Text(
+                      _availabilityLabel(rawStock, quantity),
+                      style: AppTextStyles.small.copyWith(
+                        color: _availabilityColor(rawStock, quantity),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Expanded(
+                child: RichText(
+                  text: TextSpan(
+                    style: AppTextStyles.body,
+                    children: [
+                      TextSpan(
+                        text: _money(p.price),
+                        style: AppTextStyles.bodyStrong,
+                      ),
+                      TextSpan(
+                        text: ' / ${p.unit}',
+                        style: AppTextStyles.smallStrong.copyWith(
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    tooltip: 'Remove one ${p.name}',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: quantity == 0
+                        ? null
+                        : () => _setProductQuantity(p, quantity - 1),
+                    icon: const Icon(Icons.remove, size: 18),
+                  ),
+                  SizedBox(
+                    width: _quantityFieldWidth(quantity),
+                    child: TextField(
+                      key: ValueKey('order-quantity-${p.id}'),
+                      controller: _quantityControllerFor(p),
+                      keyboardType: TextInputType.number,
+                      textAlign: TextAlign.center,
+                      enabled: !_stockLoading,
+                      cursorWidth: 1.5,
+                      style: AppTextStyles.bodyStrong,
+                      decoration: const InputDecoration(
+                        isDense: true,
+                        isCollapsed: true,
+                        contentPadding: EdgeInsets.zero,
+                        border: InputBorder.none,
+                      ),
+                      onChanged: (value) => _setManualProductQuantity(p, value),
+                      onEditingComplete: () {
+                        final value = int.tryParse(
+                          _quantityControllerFor(p).text.trim(),
+                        );
+                        if (value != null) {
+                          _setProductQuantity(p, value);
+                        }
+                        FocusScope.of(context).unfocus();
+                      },
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: canAdd
+                        ? 'Add one ${p.name}'
+                        : 'No more stock available',
+                    visualDensity: VisualDensity.compact,
+                    color: canAdd ? _green : AppColors.textLightMuted,
+                    onPressed: canAdd
+                        ? () => _setProductQuantity(p, quantity + 1)
+                        : null,
+                    icon: const Icon(Icons.add, size: 18),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          if (quantity > 0) ...[
+            const SizedBox(height: 6),
+            Align(
+              alignment: Alignment.centerRight,
+              child: SizedBox(
+                width: 100,
+                child: TextFormField(
+                  key: ValueKey('order-price-${p.id}'),
+                  initialValue:
+                      _priceInputs[p.id] ?? p.price.toStringAsFixed(2),
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  textAlign: TextAlign.right,
+                  style: AppTextStyles.bodyStrong,
+                  decoration: const InputDecoration(
+                    prefixText: '\u20b9 ',
+                    isDense: true,
+                    filled: true,
+                    fillColor: AppColors.surface,
+                    contentPadding: EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 8,
+                    ),
+                    border: OutlineInputBorder(),
+                    errorMaxLines: 2,
+                  ),
+                  autovalidateMode: AutovalidateMode.onUserInteraction,
+                  validator: _priceError,
+                  onChanged: (value) =>
+                      setState(() => _priceInputs[p.id] = value),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   List<Widget> _productList() {
     final visible = _products
         .where(
           (p) =>
               (_category == 'All' || _category == p.category) &&
-              '${p.name} ${p.sku}'.toLowerCase().contains(_query),
+              '${p.name} ${p.sku} ${p.variants.map((v) => v.sku).join(' ')}'
+                  .toLowerCase()
+                  .contains(_query),
         )
         .toList();
     if (visible.isEmpty) {
@@ -1450,176 +1799,7 @@ class _CreateDeliveryOrderScreenState extends State<CreateDeliveryOrderScreen> {
         ),
       ];
     }
-    final cards = visible.map<Widget>((p) {
-      final quantity = _quantities[p.id] ?? 0;
-      final rawStock = _warehouseStockFor(p);
-      // Disable + when stock is known and cart already covers it.
-      final canAdd =
-          !_stockLoading &&
-          (rawStock == null || rawStock > 0 && quantity < rawStock);
-      return Container(
-        key: ValueKey('order-product-${p.id}'),
-        margin: const EdgeInsets.only(bottom: 8),
-        padding: const EdgeInsets.all(10),
-        decoration: BoxDecoration(
-          color: quantity > 0
-              ? _green.withValues(alpha: 0.05)
-              : AppColors.surface,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: quantity > 0 ? _green : AppColors.border),
-        ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            SizedBox(
-              width: 72,
-              height: 72,
-              child: p.image.isEmpty
-                  ? const Icon(
-                      Icons.inventory_2_outlined,
-                      color: _green,
-                      size: 40,
-                    )
-                  : Image.network(
-                      p.image,
-                      fit: BoxFit.contain,
-                      errorBuilder: (_, error, stack) =>
-                          const Icon(Icons.inventory_2_outlined, color: _green),
-                    ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(p.name, style: AppTextStyles.bodyStrong),
-                  if (p.sku.isNotEmpty)
-                    Text(
-                      'SKU: ${p.sku}',
-                      style: AppTextStyles.small.copyWith(
-                        color: AppColors.textLightMuted,
-                      ),
-                    ),
-                  const SizedBox(height: 3),
-                  Text(
-                    _availabilityLabel(rawStock, quantity),
-                    style: AppTextStyles.small.copyWith(
-                      color: _availabilityColor(rawStock, quantity),
-                    ),
-                  ),
-                  RichText(
-                    text: TextSpan(
-                      style: AppTextStyles.body,
-                      children: [
-                        TextSpan(
-                          text: _money(p.price),
-                          style: AppTextStyles.bodyStrong,
-                        ),
-                        TextSpan(
-                          text: ' / ${p.unit}',
-                          style: AppTextStyles.smallStrong.copyWith(
-                            color: AppColors.textSecondary,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 8),
-            Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (quantity > 0)
-                  SizedBox(
-                    width: 100,
-                    child: TextFormField(
-                      key: ValueKey('order-price-${p.id}'),
-                      initialValue:
-                          _priceInputs[p.id] ?? p.price.toStringAsFixed(2),
-                      keyboardType: const TextInputType.numberWithOptions(
-                        decimal: true,
-                      ),
-                      textAlign: TextAlign.right,
-                      style: AppTextStyles.bodyStrong,
-                      decoration: const InputDecoration(
-                        prefixText: '\u20b9 ',
-                        isDense: true,
-                        filled: true,
-                        fillColor: AppColors.surface,
-                        contentPadding: EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 8,
-                        ),
-                        border: OutlineInputBorder(),
-                        errorMaxLines: 2,
-                      ),
-                      autovalidateMode: AutovalidateMode.onUserInteraction,
-                      validator: _priceError,
-                      onChanged: (value) =>
-                          setState(() => _priceInputs[p.id] = value),
-                    ),
-                  ),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    IconButton(
-                      tooltip: 'Remove one ${p.name}',
-                      visualDensity: VisualDensity.compact,
-                      onPressed: quantity == 0
-                          ? null
-                          : () => _setProductQuantity(p, quantity - 1),
-                      icon: const Icon(Icons.remove, size: 18),
-                    ),
-                    SizedBox(
-                      width: _quantityFieldWidth(quantity),
-                      child: TextField(
-                        key: ValueKey('order-quantity-${p.id}'),
-                        controller: _quantityControllerFor(p),
-                        keyboardType: TextInputType.number,
-                        textAlign: TextAlign.center,
-                        enabled: !_stockLoading,
-                        cursorWidth: 1.5,
-                        style: AppTextStyles.bodyStrong,
-                        decoration: const InputDecoration(
-                          isDense: true,
-                          isCollapsed: true,
-                          contentPadding: EdgeInsets.zero,
-                          border: InputBorder.none,
-                        ),
-                        onChanged: (value) =>
-                            _setManualProductQuantity(p, value),
-                        onEditingComplete: () {
-                          final value = int.tryParse(
-                            _quantityControllerFor(p).text.trim(),
-                          );
-                          if (value != null) {
-                            _setProductQuantity(p, value);
-                          }
-                          FocusScope.of(context).unfocus();
-                        },
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: canAdd
-                          ? 'Add one ${p.name}'
-                          : 'No more stock available',
-                      visualDensity: VisualDensity.compact,
-                      color: canAdd ? _green : AppColors.textLightMuted,
-                      onPressed: canAdd
-                          ? () => _setProductQuantity(p, quantity + 1)
-                          : null,
-                      icon: const Icon(Icons.add, size: 18),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ],
-        ),
-      );
-    }).toList();
+    final cards = visible.map<Widget>(_productCard).toList();
     final content = <Widget>[
       if (visible.length > 5)
         SizedBox(
@@ -1821,6 +2001,35 @@ double _quantityFieldWidth(int quantity) {
   return (digits * 10.0 + 20).clamp(48.0, 96.0).toDouble();
 }
 
+/// Idempotency key of a "create and deliver" request whose result is not yet
+/// known. The same order reuses the key; any change gets a new one.
+class _PendingDelivery {
+  String? _key;
+  String? _body;
+
+  bool get isPending => _key != null;
+
+  String keyFor(String body) {
+    if (_key == null || _body != body) {
+      _body = body;
+      _key = _uuidV4();
+    }
+    return _key!;
+  }
+
+  void clear() => _key = _body = null;
+
+  static String _uuidV4() {
+    final random = Random.secure();
+    final bytes = List<int>.generate(16, (_) => random.nextInt(256));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    final hex = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+    return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-'
+        '${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
+  }
+}
+
 class _PreviewItem {
   final _OrderProduct product;
   int quantity;
@@ -1841,7 +2050,10 @@ class _SalesOrderPreviewPage extends StatefulWidget {
   final String paymentType;
   final bool homeDelivery;
   final AppUser? deliveryPartner;
-  final bool isDeliveryPartnerCreating;
+  /// Set only when a delivery partner is creating the order. Enables
+  /// "Create Order & Delivery".
+  final AppUser? directPartner;
+  final _PendingDelivery pendingDelivery;
   final VoidCallback onOrderCreated;
   final void Function(String id, int quantity) onQuantityChanged;
 
@@ -1855,7 +2067,8 @@ class _SalesOrderPreviewPage extends StatefulWidget {
     required this.paymentType,
     required this.homeDelivery,
     required this.deliveryPartner,
-    required this.isDeliveryPartnerCreating,
+    required this.directPartner,
+    required this.pendingDelivery,
     required this.onOrderCreated,
     required this.onQuantityChanged,
   });
@@ -1875,6 +2088,7 @@ class _SalesOrderPreviewPageState extends State<_SalesOrderPreviewPage> {
   bool _submitting = false;
   bool _cancelRequested = false;
   bool _autoDelivering = false;
+  bool _notDeliveryPartner = false;
   String? _error;
   String? _createdOrderId;
   List<String> _stockShortages = [];
@@ -1905,8 +2119,7 @@ class _SalesOrderPreviewPageState extends State<_SalesOrderPreviewPage> {
   }
 
   String get _submitLabel {
-    if (_submitting) {
-      if (_autoDelivering) return 'Completing Delivery...';
+    if (_submitting && !_autoDelivering) {
       return _createdOrderId == null
           ? 'Creating Order...'
           : 'Assigning Partner...';
@@ -1915,20 +2128,9 @@ class _SalesOrderPreviewPageState extends State<_SalesOrderPreviewPage> {
     return _createdOrderId!.isEmpty ? 'Order Created' : 'Retry Assignment';
   }
 
-  bool get _showCreateAndDeliverButton {
-    if (!widget.isDeliveryPartnerCreating ||
-        !widget.homeDelivery ||
-        widget.deliveryPartner == null)
-      return false;
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final delivery = DateTime(
-      widget.deliveryDate.year,
-      widget.deliveryDate.month,
-      widget.deliveryDate.day,
-    );
-    return !delivery.isAfter(today);
-  }
+  bool get _canDeliverNow => !DateUtils.dateOnly(
+    widget.deliveryDate,
+  ).isAfter(DateUtils.dateOnly(DateTime.now()));
 
   String _money(double value) => _formatOrderMoney(value);
   TextEditingController _quantityControllerFor(_PreviewItem item) {
@@ -1953,7 +2155,9 @@ class _SalesOrderPreviewPageState extends State<_SalesOrderPreviewPage> {
 
   String _paymentStatus(double paidAmount) {
     if (paidAmount <= 0) return 'pending';
-    if (paidAmount >= _grandTotal) return 'paid';
+    // Status describes this order only. Money above the order total goes to the
+    // customer's older bills. The margin absorbs floating point error.
+    if (paidAmount >= _total - 0.000001) return 'paid';
     return 'partial';
   }
 
@@ -2006,6 +2210,12 @@ class _SalesOrderPreviewPageState extends State<_SalesOrderPreviewPage> {
   Future<void> _handleBackPressed() async {
     if (!_submitting) {
       if (mounted) Navigator.of(context).pop();
+      return;
+    }
+    if (_autoDelivering) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Saving the delivery. Please wait.')),
+      );
       return;
     }
 
@@ -2106,7 +2316,9 @@ class _SalesOrderPreviewPageState extends State<_SalesOrderPreviewPage> {
             'items': [
               for (final item in _items)
                 {
-                  ...item.product.identifiers,
+                  'product_id': item.product.productId,
+                  if (item.product.variantId.isNotEmpty)
+                    'variant_id': item.product.variantId,
                   'quantity': item.quantity,
                   'unit_price': item.unitPrice,
                   'uom': item.product.unit,
@@ -2160,7 +2372,7 @@ class _SalesOrderPreviewPageState extends State<_SalesOrderPreviewPage> {
     } catch (error) {
       if (mounted) {
         final shortages = _createdOrderId == null && error is ApiException
-            ? _parseStockShortages(error.message)
+            ? _parseStockShortages(error.body ?? error.message)
             : <String>[];
         setState(() {
           _stockShortages = shortages;
@@ -2199,107 +2411,111 @@ class _SalesOrderPreviewPageState extends State<_SalesOrderPreviewPage> {
       );
       return;
     }
+    final paymentType = _apiPaymentType;
+    final deliveryAddress = _deliveryAddress;
+    final today = DateUtils.dateOnly(DateTime.now());
+    final request = <String, dynamic>{
+      'customer_id': widget.customer.id,
+      'warehouse_id': _text(widget.warehouse, ['id', 'warehouse_id']),
+      'order_date': _apiDate(widget.orderDate),
+      // The server uses "now" for today, so only earlier dates are sent.
+      if (DateUtils.dateOnly(widget.deliveryDate).isBefore(today))
+        'delivery_date': _apiDate(widget.deliveryDate),
+      'fulfilment_method': 'delivery',
+      'delivery_method': 'home_delivery',
+      if (deliveryAddress.isNotEmpty) 'delivery_address': deliveryAddress,
+      'payment_type': paymentType,
+      if (const {
+        'cash',
+        'credit',
+        'upi',
+        'card',
+        'bank_transfer',
+      }.contains(paymentType))
+        'payment_method': paymentType,
+      'payment_status': _paymentStatus(paid),
+      'payment_terms_days': paymentType == 'credit' ? 30 : 0,
+      'source': 'office',
+      'items': [
+        for (final item in _items)
+          {
+            'product_id': item.product.productId,
+            if (item.product.variantId.isNotEmpty)
+              'variant_id': item.product.variantId,
+            'quantity': item.quantity,
+            'unit_price': item.unitPrice,
+            'uom': item.product.unit,
+            'tax_rate': widget.customer.taxExempt == true
+                ? 0
+                : item.product.taxRate,
+            'discount_percent': 0,
+          },
+      ],
+      'discount': _discount,
+      'tax': _tax,
+      'paid_amount': paid,
+    };
+    final api = ApiProviderScope.of(context);
+    final pending = widget.pendingDelivery;
+    final key = pending.keyFor(jsonEncode(request));
     setState(() {
       _submitting = true;
-      _autoDelivering = false;
+      _autoDelivering = true;
       _cancelRequested = false;
       _error = null;
       _stockShortages = [];
     });
     try {
-      final api = ApiProviderScope.of(context);
-      // Step 1: Create order
-      final paymentType = _apiPaymentType;
-      final deliveryAddress = _deliveryAddress;
-      final orderResponse = await api.createOrder(
-        request: {
-          'customer_id': widget.customer.id,
-          'warehouse_id': _text(widget.warehouse, ['id', 'warehouse_id']),
-          'order_date': _apiDate(widget.orderDate),
-          'delivery_date': _apiDate(widget.deliveryDate),
-          'fulfilment_method': 'delivery',
-          'delivery_method': 'home_delivery',
-          if (deliveryAddress.isNotEmpty) 'delivery_address': deliveryAddress,
-          'delivery_partner_id': widget.deliveryPartner!.id,
-          'payment_type': paymentType,
-          if (const {
-            'cash',
-            'credit',
-            'upi',
-            'card',
-            'bank_transfer',
-          }.contains(paymentType))
-            'payment_method': paymentType,
-          'payment_status': _paymentStatus(paid),
-          'payment_terms_days': paymentType == 'credit' ? 30 : 0,
-          'source': 'office',
-          'items': [
-            for (final item in _items)
-              {
-                ...item.product.identifiers,
-                'quantity': item.quantity,
-                'unit_price': item.unitPrice,
-                'uom': item.product.unit,
-                'tax_rate': widget.customer.taxExempt == true
-                    ? 0
-                    : item.product.taxRate,
-                'discount_percent': 0,
-              },
-          ],
-          'discount': _discount,
-          'tax': _tax,
-          'paid_amount': paid,
-        },
-      );
-      _createdOrderId = _orderId(orderResponse);
-      if (_createdOrderId!.isEmpty) {
-        throw const ApiException(
-          message: 'The server did not return an order ID.',
-        );
+      for (var attempt = 1; ; attempt++) {
+        try {
+          await api.createOrderAndDeliver(
+            request: request,
+            idempotencyKey: key,
+          );
+          break;
+        } on ApiException catch (error) {
+          if (error.code != 'IDEMPOTENCY_IN_PROGRESS' || attempt >= 3) rethrow;
+          await Future<void>.delayed(const Duration(seconds: 3));
+          if (!mounted) return;
+        }
       }
+      pending.clear();
+      if (!mounted) return;
       widget.onOrderCreated();
-      // Step 2: Assign partner and get delivery ID
-      final assignResponse = await api.assignOrderDeliveryPartner(
-        orderId: _createdOrderId!,
-        deliveryPartnerId: widget.deliveryPartner!.id,
-      );
-      String deliveryId = _deliveryIdFromResponse(assignResponse);
-      if (deliveryId.isEmpty) {
-        deliveryId = await _findDeliveryId(api) ?? '';
-      }
-      if (deliveryId.isEmpty) {
-        throw const ApiException(
-          message:
-              'Order created but could not find the delivery record to auto-complete.',
-        );
-      }
-      // Step 3: Auto-complete delivery
-      setState(() => _autoDelivering = true);
-      await _autoCompleteDelivery(api, deliveryId, paid);
-      if (mounted) Navigator.of(context).pop(true);
+      Navigator.of(context).pop(true);
     } catch (error) {
-      if (mounted) {
-        final shortages = _createdOrderId == null && error is ApiException
-            ? _parseStockShortages(error.message)
-            : <String>[];
-        setState(() {
-          _stockShortages = shortages;
-          _error = shortages.isNotEmpty
-              ? 'Not enough stock in ${_text(widget.warehouse, ['name', 'warehouse_name'])} to create this order.'
-              : error is ApiException
-              ? _readOrderError(error.message)
-              : 'Could not complete the order. Please try again.';
-        });
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && _previewScrollController.hasClients) {
-            _previewScrollController.animateTo(
-              0,
-              duration: const Duration(milliseconds: 250),
-              curve: Curves.easeOut,
-            );
-          }
-        });
-      }
+      final status = error is ApiException ? error.statusCode : null;
+      final code = error is ApiException ? error.code : null;
+      // No answer (or a server fault) means the order may or may not exist.
+      final unknown =
+          error is! ApiException ||
+          status == null ||
+          status < 300 ||
+          status >= 500 ||
+          code == 'IDEMPOTENCY_IN_PROGRESS';
+      // An expired session is retried with the same key after signing in.
+      if (!unknown && status != 401) pending.clear();
+      if (!mounted) return;
+      final raw = error is ApiException ? error.body ?? error.message : '';
+      final shortages = _parseStockShortages(raw);
+      setState(() {
+        _stockShortages = shortages;
+        if (code == 'NOT_A_DELIVERY_PARTNER') _notDeliveryPartner = true;
+        _error = shortages.isNotEmpty
+            ? 'Not enough stock in ${_text(widget.warehouse, ['name', 'warehouse_name'])} to create this order.'
+            : unknown
+            ? 'We could not confirm that the order was saved. Tap Create Order & Delivery again to retry safely; it will not be created twice. Check Deliveries before changing the order.'
+            : error.message;
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _previewScrollController.hasClients) {
+          _previewScrollController.animateTo(
+            0,
+            duration: const Duration(milliseconds: 250),
+            curve: Curves.easeOut,
+          );
+        }
+      });
     } finally {
       if (mounted) {
         setState(() {
@@ -2308,86 +2524,6 @@ class _SalesOrderPreviewPageState extends State<_SalesOrderPreviewPage> {
         });
       }
     }
-  }
-
-  String _deliveryIdFromResponse(Map<String, dynamic> response) {
-    for (final source in [
-      response,
-      response['order'],
-      response['sales_order'],
-      response['data'],
-    ]) {
-      if (source is Map<String, dynamic>) {
-        for (final key in const ['delivery_id', 'deliveryId']) {
-          final v = source[key];
-          if (v is String && v.trim().isNotEmpty) return v.trim();
-        }
-        for (final dKey in const ['delivery', 'delivery_info']) {
-          final d = source[dKey];
-          if (d is Map<String, dynamic>) {
-            final id = _text(d, ['id', '_id', 'delivery_id']);
-            if (id.isNotEmpty) return id;
-          }
-        }
-      }
-    }
-    return '';
-  }
-
-  Future<String?> _findDeliveryId(ApiProvider api) async {
-    if (_createdOrderId == null || _createdOrderId!.isEmpty) return null;
-    try {
-      final deliveries = await api.fetchDeliveryPartnerDeliveries(
-        deliveryPartnerId: widget.deliveryPartner!.id,
-      );
-      for (final d in deliveries) {
-        final orderId = _text(d, ['order_id', 'orderId']);
-        if (orderId == _createdOrderId) {
-          return _text(d, ['id', '_id', 'delivery_id']);
-        }
-      }
-    } catch (_) {}
-    return null;
-  }
-
-  Future<void> _autoCompleteDelivery(
-    ApiProvider api,
-    String deliveryId,
-    double paidAmount,
-  ) async {
-    await api.acceptDelivery(deliveryId);
-    final DeliveryDetail detail = await api.fetchDeliveryById(deliveryId);
-    if (detail.items.isNotEmpty) {
-      final toPick = detail.items
-          .where((item) => item.id.isNotEmpty && item.planned > item.picked)
-          .toList();
-      if (toPick.isNotEmpty) {
-        await api.pickDelivery(
-          deliveryId: deliveryId,
-          items: [
-            for (final item in toPick)
-              {
-                'delivery_item_id': item.id,
-                'picked_quantity': item.planned - item.picked,
-              },
-          ],
-        );
-      }
-    }
-    await api.markDeliveryReady(deliveryId);
-    await api.loadDelivery(deliveryId);
-    await api.dispatchDelivery(deliveryId);
-    await api.confirmDelivery(
-      deliveryId: deliveryId,
-      payload: {
-        'payment_amount': paidAmount,
-        'payment_method': _apiPaymentType,
-        'items': [
-          for (final item in detail.items)
-            {'delivery_item_id': item.id, 'delivered_quantity': item.planned},
-        ],
-      },
-    );
   }
 
   String _orderId(Map<String, dynamic> response) {
@@ -2426,12 +2562,12 @@ class _SalesOrderPreviewPageState extends State<_SalesOrderPreviewPage> {
     }
     return rows.whereType<Map>().map((row) {
       final id = row['product_id']?.toString();
+      final vid = row['variant_id']?.toString() ?? '';
       final product = _items
           .where(
             (item) =>
-                item.product.parentId == id &&
-                (row['variant_id'] == null ||
-                    row['variant_id'].toString() == item.product.variantId),
+                item.product.productId == id &&
+                (vid.isEmpty || item.product.variantId == vid),
           )
           .firstOrNull;
       final name = row['product_name']?.toString().trim();
@@ -2535,11 +2671,14 @@ class _SalesOrderPreviewPageState extends State<_SalesOrderPreviewPage> {
                   child: SizedBox(
                     height: 52,
                     child: FilledButton.icon(
+                      // While a delivery result is unknown, a normal create
+                      // could produce a second order.
                       onPressed:
                           _items.isEmpty ||
                               _submitting ||
                               _stockShortages.isNotEmpty ||
-                              _createdOrderId == ''
+                              _createdOrderId == '' ||
+                              widget.pendingDelivery.isPending
                           ? null
                           : _createOrder,
                       icon: _submitting && !_autoDelivering
@@ -2563,7 +2702,7 @@ class _SalesOrderPreviewPageState extends State<_SalesOrderPreviewPage> {
                     ),
                   ),
                 ),
-                if (_showCreateAndDeliverButton) ...[
+                if (widget.directPartner != null) ...[
                   const SizedBox(width: 10),
                   Expanded(
                     child: SizedBox(
@@ -2573,7 +2712,9 @@ class _SalesOrderPreviewPageState extends State<_SalesOrderPreviewPage> {
                             _items.isEmpty ||
                                 _submitting ||
                                 _stockShortages.isNotEmpty ||
-                                _createdOrderId != null
+                                _createdOrderId != null ||
+                                _notDeliveryPartner ||
+                                !_canDeliverNow
                             ? null
                             : _createOrderAndDeliver,
                         icon: _autoDelivering
@@ -2593,8 +2734,10 @@ class _SalesOrderPreviewPageState extends State<_SalesOrderPreviewPage> {
                           _autoDelivering
                               ? 'Completing...'
                               : 'Create Order & Delivery',
+                          textAlign: TextAlign.center,
                         ),
                         style: FilledButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
                           backgroundColor: const Color(0xFF1565C0),
                           foregroundColor: AppColors.surface,
                           shape: RoundedRectangleBorder(
@@ -2633,6 +2776,13 @@ class _SalesOrderPreviewPageState extends State<_SalesOrderPreviewPage> {
                             color: _header,
                           ),
                         ),
+                        if (widget.directPartner != null &&
+                            !_canDeliverNow) ...[
+                          const SizedBox(height: 6),
+                          const Text(
+                            'To use Create Order & Delivery, set the delivery date to today.',
+                          ),
+                        ],
                         if (_error != null) ...[
                           const SizedBox(height: 12),
                           _errorCard(),
@@ -3043,8 +3193,7 @@ class _SalesOrderPreviewPageState extends State<_SalesOrderPreviewPage> {
                                           Icons.inventory_2_outlined,
                                           color: _green,
                                         )
-                                      : Image.network(
-                                          item.product.image,
+                                      : Image(image: appImage(item.product.image),
                                           fit: BoxFit.contain,
                                           errorBuilder: (_, error, stack) =>
                                               const Icon(
@@ -3199,8 +3348,7 @@ class _SalesOrderPreviewPageState extends State<_SalesOrderPreviewPage> {
                             size: 22,
                             color: _green,
                           )
-                        : Image.network(
-                            item.product.image,
+                        : Image(image: appImage(item.product.image),
                             fit: BoxFit.contain,
                             errorBuilder: (_, error, stack) => const Icon(
                               Icons.inventory_2_outlined,
@@ -3327,143 +3475,22 @@ class _OrderProduct {
   final double price;
   final double taxRate;
   final double? stock;
-  String get parentId => id.split('::').first;
+  final String? label;
+  final List<_OrderProduct> variants;
+  bool get isGroup => variants.isNotEmpty;
+  String get productId => id.split('::').first;
   String get variantId => id.contains('::') ? id.split('::').last : '';
-  Map<String, String> get identifiers => {
-    'product_id': parentId,
-    if (variantId.isNotEmpty) 'variant_id': variantId,
-  };
-  static String variantKey(Map<String, dynamic> row) {
-    final v = row['variant'] ?? row['product_variant'];
-    return _text(
-      row,
-      ['variant_id', 'variantId', 'product_variant_id'],
-      fallback: v is Map<String, dynamic> ? _text(v, ['id', 'variant_id']) : '',
-    );
+  static List? _variantList(Map<String, dynamic> d) {
+    final raw = d['variants'] ?? d['variations'] ?? d['product_variants'];
+    return raw is List ? raw : null;
   }
 
-  static List<_OrderProduct> expandRows(
-    List<Map<String, dynamic>> catalog,
-    List<Map<String, dynamic>> inventory,
-  ) {
-    final products = <String, _OrderProduct>{};
-    final variants = <String, Map<String, Map<String, dynamic>>>{};
-    final aliases = <String, String>{};
-    for (final row in catalog) {
-      final product = _OrderProduct.fromJson(row);
-      if (product.id.isEmpty) continue;
-      aliases[product.id] = product.id;
-      final code = _text(row, ['product_id', 'productId']);
-      if (code.isNotEmpty && variantKey(row).isEmpty)
-        aliases[code] = product.id;
-    }
-    final requiredVariants = <String>{};
-    for (final row in [...catalog, ...inventory]) {
-      final nested = row['product'];
-      final base = nested is Map<String, dynamic> ? nested : row;
-      final ref = _text(row, [
-        'product_id',
-        'productId',
-      ], fallback: _text(base, ['id', '_id', 'product_id']));
-      final parent = aliases[ref] ?? ref;
-      if (parent.isEmpty) continue;
-      final group = variants.putIfAbsent(parent, () => {});
-      if (base['has_variants'] == true ||
-          base['hasVariants'] == true ||
-          (int.tryParse('${base['variant_count'] ?? base['variants_count']}') ??
-                  0) >
-              0)
-        requiredVariants.add(parent);
-      void add(Map<String, dynamic> value, String key) {
-        if (key.isEmpty) return;
-        group[key] = {...?group[key], ...value};
-      }
-
-      final children =
-          row['variants'] ??
-          base['variants'] ??
-          base['product_variants'] ??
-          row['variant_stocks'];
-      if (children is List && children.isNotEmpty) {
-        requiredVariants.add(parent);
-        for (final v in children.whereType<Map<String, dynamic>>()) {
-          final id = _text(v, ['id', '_id'], fallback: variantKey(v));
-          final code = _text(v, ['variant_id', 'variant_code']);
-          final display = code.startsWith('VAR-') ? code : '';
-          add({...v, if (display.isNotEmpty) 'variant_code': display}, id);
-        }
-      }
-      final key = variantKey(row);
-      if (key.isNotEmpty) {
-        final obj = row['variant'] ?? row['product_variant'];
-        add({
-          for (final field in [
-            'variant_name',
-            'variant_sku',
-            'selling_price',
-            'unit_price',
-            'price',
-            'available_quantity',
-            'available_stock',
-            'stock',
-          ])
-            if (row[field] != null) field: row[field],
-          if (obj is Map<String, dynamic>) ...obj,
-        }, key);
-      }
-    }
-    for (final row in catalog) {
-      final p = _OrderProduct.fromJson(row);
-      final id = variantKey(row).isEmpty
-          ? p.id
-          : _text(row, ['product_id', 'productId'], fallback: p.id);
-      if (id.isEmpty) continue;
-      final group = variants[id] ?? {};
-      if (group.isEmpty && !requiredVariants.contains(id)) products[p.id] = p;
-      for (final entry in group.entries) {
-        final v = entry.value;
-        if (v['is_active'] == false || v['status'] == 'inactive') continue;
-        final code = _text(v, ['variant_code', 'code']);
-        final title = _text(v, [
-          'variant_name',
-          'name',
-          'label',
-          'display_name',
-          'title',
-          'value',
-        ], fallback: code.isEmpty ? entry.key : code);
-        final sku = _text(v, ['variant_sku', 'sku', 'SKU'], fallback: code);
-        final price =
-            double.tryParse(
-              _text(v, [
-                'selling_price',
-                'sellingPrice',
-                'price',
-                'unit_price',
-                'mrp',
-              ]),
-            ) ??
-            p.price;
-        final k = '$id::${entry.key}';
-        products[k] = _OrderProduct(
-          k,
-          '${p.name} / $title',
-          [
-            sku,
-            if (code.isNotEmpty && code != sku) code,
-          ].where((t) => t.isNotEmpty).join(' · '),
-          _text(v, ['uom', 'unit'], fallback: p.unit),
-          p.category,
-          productImageUrlFromJson(v) ?? p.image,
-          price,
-          readStock(v),
-          v.keys.any((k) => ['tax', 'tax_rate', 'gst', 'gst_rate'].contains(k))
-              ? readTaxRate(v)
-              : p.taxRate,
-        );
-      }
-    }
-    return products.values.toList();
+  static bool needsVariantDetail(Map<String, dynamic> row) {
+    final count =
+        int.tryParse('${row['variant_count'] ?? row['variants_count']}') ?? 0;
+    final flagged =
+        row['has_variants'] == true || row['hasVariants'] == true || count > 0;
+    return flagged && (_variantList(row)?.isEmpty ?? true);
   }
 
   const _OrderProduct(
@@ -3475,8 +3502,10 @@ class _OrderProduct {
     this.image,
     this.price,
     this.stock,
-    this.taxRate,
-  );
+    this.taxRate, {
+    this.label,
+    this.variants = const [],
+  });
 
   String get availabilityLabel {
     final available = stock;
@@ -3500,7 +3529,7 @@ class _OrderProduct {
     final nested = json['product'];
     final data = nested is Map<String, dynamic> ? {...json, ...nested} : json;
     final category = data['category'];
-    return _OrderProduct(
+    final base = _OrderProduct(
       _text(data, ['id', '_id', 'product_id']),
       _text(data, ['name', 'product_name', 'title']),
       _text(data, ['sku', 'SKU', 'product_sku']),
@@ -3521,6 +3550,64 @@ class _OrderProduct {
           0,
       readStock(data),
       readTaxRate(data),
+    );
+    final raw = _variantList(data);
+    if (raw == null) return base;
+    final kids = <_OrderProduct>[];
+    for (final item in raw.whereType<Map>()) {
+      final v = Map<String, dynamic>.from(item);
+      if (v['is_active'] == false || v['status'] == 'inactive') continue;
+      final vid = _text(v, ['id', '_id', 'variant_id']);
+      if (vid.isEmpty) continue;
+      final code = _text(v, ['variant_id', 'variant_code', 'code']);
+      final title = _text(v, [
+        'variant_name',
+        'name',
+        'label',
+        'size',
+        'title',
+        'value',
+      ], fallback: code.isEmpty ? vid : code);
+      final sku = _text(v, ['variant_sku', 'sku', 'SKU']);
+      kids.add(
+        _OrderProduct(
+          '${base.id}::$vid',
+          '${base.name} / $title',
+          [
+            sku,
+            if (code.isNotEmpty && code != sku && code != vid) code,
+          ].where((t) => t.isNotEmpty).join(' · '),
+          _text(v, ['uom', 'unit'], fallback: base.unit),
+          base.category,
+          productImageUrlFromJson(v) ?? base.image,
+          double.tryParse(
+                _text(v, [
+                  'selling_price',
+                  'sellingPrice',
+                  'price',
+                  'unit_price',
+                  'mrp',
+                ]),
+              ) ??
+              base.price,
+          readStock(v),
+          readTaxRate(v) > 0 ? readTaxRate(v) : base.taxRate,
+          label: title,
+        ),
+      );
+    }
+    if (kids.isEmpty) return base;
+    return _OrderProduct(
+      base.id,
+      base.name,
+      base.sku,
+      base.unit,
+      base.category,
+      base.image,
+      base.price,
+      base.stock,
+      base.taxRate,
+      variants: kids,
     );
   }
 

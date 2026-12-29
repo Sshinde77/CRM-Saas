@@ -1,3 +1,4 @@
+import '../../../widgets/app_image.dart';
 import '../../../models/list_pagination.dart';
 import '../../../widgets/list_pagination_bar.dart';
 import 'package:flutter/material.dart';
@@ -7,6 +8,8 @@ import 'package:crm_saas/core/theme/app_text_styles.dart';
 
 import '../../../constants/app_colors.dart';
 import '../../../constants/api_constants.dart';
+import '../../../models/end_of_day_return_models.dart';
+import '../../delivery/end_of_day/end_of_day_return_screen.dart';
 import '../../../core/theme/app_sizes.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../providers/api_provider.dart';
@@ -16,6 +19,7 @@ import '../../delivery/vehicle_stock/delivery_vehicle_loading_screen.dart';
 import '../../../utils/product_image_url.dart';
 import '../../../widgets/admin/admin_top_bar.dart';
 import '../../../widgets/admin/app_drawer.dart';
+import '../../../widgets/sidebar_logout_button.dart';
 import '../../../widgets/delivery/delivery_bottom_navigation.dart';
 import '../../../widgets/delivery/delivery_partner_sidebar.dart';
 import '../../../widgets/delivery/delivery_top_bar.dart';
@@ -56,6 +60,109 @@ class _VehicleStockScreenState extends State<VehicleStockScreen> {
 
   bool get _isDelivery => widget.mode == VehicleStockMode.delivery;
 
+  /// Loads from earlier days that are still open, or waiting for approval.
+  /// Fetched apart from the paged history so none are hidden on a later page.
+  List<_VehicleStockSession> _unclosed = const [];
+
+  Future<void> _loadUnclosed(
+    ApiProvider provider,
+    Map<String, String> productImages, {
+    String? deliveryPartnerId,
+  }) async {
+    try {
+      // `open` is active plus waiting for approval. A server without it
+      // answers with nothing (or an error), so ask for `active` then.
+      var rows = const <Map<String, dynamic>>[];
+      try {
+        rows = await _allSessions(provider, 'open', deliveryPartnerId);
+      } catch (_) {}
+      if (rows.isEmpty) {
+        rows = await _allSessions(provider, 'active', deliveryPartnerId);
+      }
+      _unclosed =
+          rows
+              .map(
+                (row) => _VehicleStockSession.fromJson(
+                  row,
+                  productImages: productImages,
+                ),
+              )
+              .where(
+                (session) =>
+                    _needsClosing(session) &&
+                    (deliveryPartnerId == null ||
+                        session.partnerId.isEmpty ||
+                        session.partnerId == deliveryPartnerId),
+              )
+              .toList()
+            ..sort((a, b) => _sessionTime(a).compareTo(_sessionTime(b)));
+    } catch (_) {
+      _unclosed = const [];
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> _allSessions(
+    ApiProvider provider,
+    String status,
+    String? deliveryPartnerId,
+  ) async {
+    final pagination = ListPagination()..pageSize = 100;
+    final rows = <Map<String, dynamic>>[];
+    try {
+      for (var page = 1; page <= 20; page++) {
+        pagination.page = page;
+        rows.addAll(
+          await provider.fetchVehicleStockSessions(
+            deliveryPartnerId: deliveryPartnerId,
+            status: status,
+            pagination: pagination,
+          ),
+        );
+        if (page >= pagination.totalPages) break;
+      }
+    } finally {
+      pagination.dispose();
+    }
+    return rows;
+  }
+
+  Future<void> _closePreviousLoad() async {
+    final open = _unclosed
+        .where((session) => !session.isPendingApproval)
+        .toList();
+    if (open.isEmpty) return;
+    var session = open.first;
+    if (open.length > 1) {
+      final picked = await showModalBottomSheet<_VehicleStockSession>(
+        context: context,
+        builder: (sheet) => SafeArea(
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              for (final item in open)
+                ListTile(
+                  title: Text(
+                    _formatDate(item.sessionDate ?? item.startedAt),
+                  ),
+                  subtitle: Text(item.vehicleNumber),
+                  onTap: () => Navigator.of(sheet).pop(item),
+                ),
+            ],
+          ),
+        ),
+      );
+      if (picked == null) return;
+      session = picked;
+    }
+    if (!mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => EndOfDayReturnScreen(sessionData: session.raw),
+      ),
+    );
+    if (mounted) await _refresh();
+  }
+
   @override
   void dispose() {
     _pagination.dispose();
@@ -89,6 +196,11 @@ class _VehicleStockScreenState extends State<VehicleStockScreen> {
       if (deliveryPartnerId == null || deliveryPartnerId.isEmpty) {
         throw const _VehicleStockException('Delivery partner id is missing.');
       }
+      await _loadUnclosed(
+        provider,
+        productImages,
+        deliveryPartnerId: deliveryPartnerId,
+      );
       final currentJson = await provider.fetchCurrentVehicleStock(
         deliveryPartnerId,
       );
@@ -136,6 +248,7 @@ class _VehicleStockScreenState extends State<VehicleStockScreen> {
       return [?current, ...history];
     }
 
+    await _loadUnclosed(provider, productImages);
     final rows = await provider.fetchVehicleStockSessions(
       pagination: _pagination,
     );
@@ -149,12 +262,12 @@ class _VehicleStockScreenState extends State<VehicleStockScreen> {
 
   Future<void> _refresh() async {
     final request = _load();
-    setState(() => _future = request);
+    setState(() { _future = request; });
     await request;
   }
 
-  void _openDetails(_VehicleStockSession session) {
-    Navigator.of(context).push(
+  Future<void> _openDetails(_VehicleStockSession session) async {
+    final changed = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         builder: (_) => _VehicleStockDetailScreen(
           session: session,
@@ -162,6 +275,7 @@ class _VehicleStockScreenState extends State<VehicleStockScreen> {
         ),
       ),
     );
+    if (changed == true && mounted) await _refresh();
   }
 
   Future<void> _openVehicleLoading({
@@ -339,6 +453,39 @@ class _VehicleStockScreenState extends State<VehicleStockScreen> {
                                     deliveryPartnerName: current?.partnerName,
                                   ),
                                 ),
+                              if (_isDelivery &&
+                                  _unclosed.any(
+                                    (session) => !session.isPendingApproval,
+                                  )) ...[
+                                const SizedBox(height: 12),
+                                SizedBox(
+                                  width: double.infinity,
+                                  child: FilledButton.icon(
+                                    onPressed: _closePreviousLoad,
+                                    icon: const Icon(Icons.history_rounded),
+                                    label: const Text('Close Previous Load'),
+                                  ),
+                                ),
+                              ],
+                              if (!_isDelivery && _unclosed.isNotEmpty) ...[
+                                const SizedBox(height: 12),
+                                Text(
+                                  'Pending from previous days',
+                                  style: AppTextStyles.sectionHeading,
+                                ),
+                                const SizedBox(height: 8),
+                                for (final session in _filtered(_unclosed))
+                                  Padding(
+                                    padding: const EdgeInsets.only(bottom: 12),
+                                    child: _VehicleListCard(
+                                      session: session,
+                                      showPartner: true,
+                                      historyStyle: false,
+                                      onTap: () => _openDetails(session),
+                                    ),
+                                  ),
+                                const Divider(),
+                              ],
                               if (_isDelivery) ...[
                                 const SizedBox(height: 16),
                                 Text(
@@ -623,6 +770,8 @@ class _DeliveryStockOverview extends StatelessWidget {
                     Text(
                       session == null
                           ? 'Nothing loaded for today'
+                          : session.isPendingApproval
+                          ? 'Waiting for approval'
                           : session.carriedOver && session.sessionDate != null
                           ? 'Carried over from ${_formatDate(session.sessionDate)}'
                           : session.vehicleNumber.isEmpty
@@ -636,7 +785,10 @@ class _DeliveryStockOverview extends StatelessWidget {
                 ),
               ),
               FilledButton.icon(
-                onPressed: onLoadStock,
+                // Submitted for closing: no further loading until reviewed.
+                onPressed: session?.isPendingApproval == true
+                    ? null
+                    : onLoadStock,
                 icon: const Icon(Icons.add_box_outlined, size: 18),
                 label: const Text('Load'),
                 style: FilledButton.styleFrom(
@@ -922,6 +1074,225 @@ class _MiniStockStat extends StatelessWidget {
   }
 }
 
+/// Close, approve or reject, depending on where the load stands.
+/// Loads waiting for approval, for an Accountant: review, approve or reject.
+class ClosureApprovalsScreen extends StatefulWidget {
+  const ClosureApprovalsScreen({super.key});
+
+  @override
+  State<ClosureApprovalsScreen> createState() => _ClosureApprovalsScreenState();
+}
+
+class _ClosureApprovalsScreenState extends State<ClosureApprovalsScreen> {
+  Future<List<_VehicleStockSession>>? _future;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _future ??= _load();
+  }
+
+  Future<List<_VehicleStockSession>> _load() async {
+    final rows = await ApiProviderScope.read(
+      context,
+    ).service.fetchPendingClosures();
+    return rows.map(_VehicleStockSession.fromJson).toList();
+  }
+
+  Future<void> _refresh() async {
+    final request = _load();
+    setState(() { _future = request; });
+    try {
+      await request;
+    } catch (_) {
+      // Shown by the FutureBuilder.
+    }
+  }
+
+  Future<void> _open(_VehicleStockSession session) async {
+    final changed = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) =>
+            _VehicleStockDetailScreen(session: session, isDelivery: false),
+      ),
+    );
+    if (changed == true && mounted) await _refresh();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Closure Approvals')),
+      drawer: const Drawer(
+        child: SafeArea(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [SidebarLogoutButton()],
+          ),
+        ),
+      ),
+      body: RefreshIndicator(
+        onRefresh: _refresh,
+        child: FutureBuilder<List<_VehicleStockSession>>(
+          future: _future,
+          builder: (context, snapshot) {
+            final sessions = snapshot.data;
+            return ListView(
+              padding: const EdgeInsets.all(12),
+              physics: const AlwaysScrollableScrollPhysics(),
+              children: [
+                if (snapshot.connectionState == ConnectionState.waiting)
+                  const LinearProgressIndicator(),
+                if (snapshot.hasError) ...[
+                  Text(_cleanError(snapshot.error)),
+                  TextButton(onPressed: _refresh, child: const Text('Retry')),
+                ] else if (sessions != null && sessions.isEmpty)
+                  const Center(child: Text('No loads waiting for approval'))
+                else
+                  for (final session in sessions ?? const [])
+                    Card(
+                      child: ListTile(
+                        title: Text(
+                          session.partnerName.isEmpty
+                              ? 'Delivery Partner'
+                              : session.partnerName,
+                        ),
+                        subtitle: Text(
+                          '${_formatDate(session.sessionDate ?? session.startedAt)}'
+                          '  •  ${session.vehicleNumber}',
+                        ),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => _open(session),
+                      ),
+                    ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class _ClosureActions extends StatefulWidget {
+  final _VehicleStockSession session;
+  final bool isDelivery;
+
+  const _ClosureActions({required this.session, required this.isDelivery});
+
+  @override
+  State<_ClosureActions> createState() => _ClosureActionsState();
+}
+
+class _ClosureActionsState extends State<_ClosureActions> {
+  bool _busy = false;
+
+  Future<void> _close() async {
+    final done = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) =>
+            EndOfDayReturnScreen(sessionData: widget.session.raw),
+      ),
+    );
+    if (done == true && mounted) Navigator.of(context).pop(true);
+  }
+
+  Future<void> _review({required bool approve}) async {
+    var reason = '';
+    final leftBehind = ClosureLine.fromSession(
+      widget.session.raw,
+    ).any((line) => (line.leftOnVehicle ?? 0) > 0);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: Text(approve ? 'Approve closure?' : 'Reject closure?'),
+        content: approve
+            ? Text(
+                'The load will close and returned stock goes back to '
+                'inventory.'
+                '${leftBehind ? '\n\nSome stock stays on the vehicle. '
+                          'Check "Left on vehicle" first.' : ''}',
+              )
+            : TextField(
+                autofocus: true,
+                maxLength: 500,
+                maxLines: null,
+                decoration: const InputDecoration(labelText: 'Reason'),
+                onChanged: (value) => reason = value,
+              ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: Text(approve ? 'Approve' : 'Reject'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    if (!approve && reason.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Enter a reason to reject the closure.')),
+      );
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      await ApiProviderScope.of(context).reviewVehicleStockClosure(
+        sessionId: widget.session.id,
+        rejectReason: approve ? null : reason.trim(),
+      );
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _busy = false);
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(_cleanError(error))));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final session = widget.session;
+    final Widget child;
+    if (session.isPendingApproval) {
+      child = widget.isDelivery
+          ? const Text('Pending Approval', textAlign: TextAlign.center)
+          : Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: _busy ? null : () => _review(approve: false),
+                    child: const Text('Reject'),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: FilledButton(
+                    onPressed: _busy ? null : () => _review(approve: true),
+                    child: const Text('Approve'),
+                  ),
+                ),
+              ],
+            );
+    } else if (_needsClosing(session)) {
+      child = FilledButton(
+        onPressed: _close,
+        child: const Text('Close Load'),
+      );
+    } else {
+      return const SizedBox.shrink();
+    }
+    return SafeArea(
+      child: Padding(padding: const EdgeInsets.all(12), child: child),
+    );
+  }
+}
+
 class _VehicleStockDetailScreen extends StatelessWidget {
   final _VehicleStockSession session;
   final bool isDelivery;
@@ -933,7 +1304,15 @@ class _VehicleStockDetailScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final closureLines =
+        session.isPendingApproval || session.approvalStatus == 'rejected'
+        ? ClosureLine.fromSession(session.raw)
+        : const <ClosureLine>[];
     return Scaffold(
+      bottomNavigationBar: _ClosureActions(
+        session: session,
+        isDelivery: isDelivery,
+      ),
       backgroundColor: isDelivery
           ? const Color(0xFFF8FAF9)
           : AppColors.background,
@@ -969,6 +1348,10 @@ class _VehicleStockDetailScreen extends StatelessWidget {
                               _DeliveryLoadingDetails(session: session),
                               const SizedBox(height: 12),
                               _DeliveryStockProducts(session: session),
+                              if (closureLines.isNotEmpty) ...[
+                                const SizedBox(height: 12),
+                                _ClosureFigures(closureLines),
+                              ],
                             ],
                           )
                         : Column(
@@ -976,6 +1359,10 @@ class _VehicleStockDetailScreen extends StatelessWidget {
                               _SessionInfoCard(session: session),
                               const SizedBox(height: 12),
                               _StockItemsTable(session: session),
+                              if (closureLines.isNotEmpty) ...[
+                                const SizedBox(height: 12),
+                                _ClosureFigures(closureLines),
+                              ],
                             ],
                           ),
                   ),
@@ -984,6 +1371,48 @@ class _VehicleStockDetailScreen extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// What was submitted for closing, line by line.
+class _ClosureFigures extends StatelessWidget {
+  final List<ClosureLine> lines;
+
+  const _ClosureFigures(this.lines);
+
+  static String _number(double? value) => value == null
+      ? '—'
+      : value.toStringAsFixed(value == value.roundToDouble() ? 0 : 2);
+
+  @override
+  Widget build(BuildContext context) {
+    return _SurfaceCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text('Closure request', style: AppTextStyles.sectionHeading),
+          for (final line in lines) ...[
+            const Divider(),
+            Text(line.productName, style: AppTextStyles.bodyStrong),
+            Text(
+              'Returned ${_number(line.returned)}  •  '
+              'Expected ${_number(line.expected)}\n'
+              'Remaining ${_number(line.remaining)}  •  '
+              'Held for orders ${_number(line.held)}',
+              style: AppTextStyles.smallStrong,
+            ),
+            Text(
+              'Left on vehicle ${_number(line.leftOnVehicle)}',
+              style: (line.leftOnVehicle ?? 0) > 0
+                  ? AppTextStyles.bodyStrong.copyWith(
+                      color: const Color(0xFFB45309),
+                    )
+                  : AppTextStyles.smallStrong,
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -1807,9 +2236,7 @@ class _ProductImage extends StatelessWidget {
               fit: BoxFit.contain,
               errorBuilder: (_, _, _) => fallback,
             )
-          : Image.network(
-              url,
-              headers: _productImageHeaders(url),
+          : Image(image: appImage(url, headers: _productImageHeaders(url)),
               fit: BoxFit.contain,
               errorBuilder: (_, _, _) => fallback,
             ),
@@ -2133,6 +2560,12 @@ class _VehicleStockSession {
   /// True when this run is still active from an earlier business day.
   final bool carriedOver;
   final DateTime? sessionDate;
+
+  /// The server row, handed to the closing screen.
+  final Map<String, dynamic> raw;
+  final String approvalStatus;
+
+  bool get isPendingApproval => approvalStatus == 'pending';
   final DateTime? startedAt;
   final DateTime? updatedAt;
   final List<_VehicleStockItem> items;
@@ -2152,6 +2585,8 @@ class _VehicleStockSession {
     this.isCurrent = false,
     this.loadStatus = '',
     this.carriedOver = false,
+    this.raw = const {},
+    this.approvalStatus = '',
   });
 
   factory _VehicleStockSession.fromJson(
@@ -2260,6 +2695,8 @@ class _VehicleStockSession {
       ]).toLowerCase(),
       carriedOver:
           source['carried_over'] == true || source['carriedOver'] == true,
+      raw: source,
+      approvalStatus: closureApprovalStatus(source),
     );
   }
 
@@ -2525,6 +2962,16 @@ bool _isActiveStockStatus(String value) {
 /// is an older, still-open session that has stock left to carry forward.
 /// Future-dated sessions and fully delivered/closed past sessions are stale
 /// and must show as Draft (0 / 0 / 0) instead of old numbers.
+/// An open or unapproved load from before today.
+bool _needsClosing(_VehicleStockSession session) {
+  if (session.isPendingApproval) return true;
+  if (_stockStatusGroup(session.status) == 'Closed') return false;
+  final date = (session.sessionDate ?? session.startedAt)?.toLocal();
+  if (date == null) return false;
+  final now = DateTime.now();
+  return date.isBefore(DateTime(now.year, now.month, now.day));
+}
+
 bool _isTodaysLoading(_VehicleStockSession session) {
   if (_stockStatusGroup(session.status) == 'Closed') return false;
   final date = session.sessionDate ?? session.startedAt;

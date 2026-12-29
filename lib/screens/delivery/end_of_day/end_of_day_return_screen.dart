@@ -19,7 +19,11 @@ import 'widgets/stock_return_form.dart';
 enum _EndOfDayStep { returnStock, reconcile, summary }
 
 class EndOfDayReturnScreen extends StatefulWidget {
-  const EndOfDayReturnScreen({super.key});
+  /// A specific load to close, such as one left open on an earlier day. When
+  /// null the signed-in partner's current load is used.
+  final Map<String, dynamic>? sessionData;
+
+  const EndOfDayReturnScreen({super.key, this.sessionData});
 
   @override
   State<EndOfDayReturnScreen> createState() => _EndOfDayReturnScreenState();
@@ -36,6 +40,8 @@ class _EndOfDayReturnScreenState extends State<EndOfDayReturnScreen> {
   String? _reconciliationError;
   List<ReconciliationLine> _summaryLines = const [];
   Map<String, double> _pendingReturns = const {};
+  Set<String> _editedReturns = {};
+  List<ClosureLine> _submittedLines = const [];
   final _attempt = ClosingAttempt();
   bool _didStartLoad = false;
 
@@ -51,7 +57,11 @@ class _EndOfDayReturnScreenState extends State<EndOfDayReturnScreen> {
   /// `draft` / `pending` while the load is not confirmed, else null.
   String? _unconfirmedState;
 
+  bool get _isPushed => widget.sessionData != null;
+
   Future<EndOfDaySession?> _load() async {
+    final data = widget.sessionData;
+    if (data != null) return _show(EndOfDaySession.fromJson(data));
     final provider = ApiProviderScope.of(context);
     final authMe = await provider.fetchAuthMe();
     final currentUser = provider.currentUser ?? authMe?.user;
@@ -64,7 +74,10 @@ class _EndOfDayReturnScreenState extends State<EndOfDayReturnScreen> {
       deliveryPartnerId,
     );
     if (rawSession == null) return null;
-    final session = EndOfDaySession.fromJson(rawSession);
+    return _show(EndOfDaySession.fromJson(rawSession));
+  }
+
+  EndOfDaySession _show(EndOfDaySession session) {
     _unconfirmedState =
         session.loadStatus == 'draft' || session.loadStatus == 'pending'
         ? session.loadStatus
@@ -77,16 +90,20 @@ class _EndOfDayReturnScreenState extends State<EndOfDayReturnScreen> {
 
   Future<void> _refresh() async {
     final request = _load();
-    setState(() => _future = request);
+    setState(() { _future = request; });
     await request;
   }
 
-  Future<void> _saveReturn(Map<String, double> returns) async {
+  Future<void> _saveReturn(
+    Map<String, double> returns,
+    Set<String> edited,
+  ) async {
     final session = _session;
     if (session == null) return;
     setState(() {
       _returnError = null;
       _pendingReturns = Map<String, double>.from(returns);
+      _editedReturns = edited;
       _attempt.reset();
       _step = _EndOfDayStep.reconcile;
     });
@@ -132,13 +149,17 @@ class _EndOfDayReturnScreenState extends State<EndOfDayReturnScreen> {
         if (!mounted) return;
       }
 
-      final returnItems = session.items.map((item) {
-        return {
-          'product_id': item.productId,
-          if (item.variantId.isNotEmpty) 'variant_id': item.variantId,
-          'returned_qty': _pendingReturns[item.id] ?? 0,
-        };
-      }).toList();
+      // Only quantities the partner typed are sent. For every other line the
+      // server returns what is left less what open deliveries still need.
+      final returnItems = [
+        for (final item in session.items)
+          if (_editedReturns.contains(item.id))
+            {
+              'product_id': item.productId,
+              if (item.variantId.isNotEmpty) 'variant_id': item.variantId,
+              'returned_qty': _pendingReturns[item.id] ?? 0,
+            },
+      ];
       final response = await provider.submitEndOfDayReturn(
         sessionId: session.id,
         items: returnItems,
@@ -165,9 +186,15 @@ class _EndOfDayReturnScreenState extends State<EndOfDayReturnScreen> {
       setState(() {
         _session = nextSession;
         _summaryLines = lines;
+        _submittedLines = ClosureLine.fromSession(response);
         _step = _EndOfDayStep.summary;
       });
-      _showSnack('Reconciliation saved and vehicle stock closed.');
+      // Say only what the server reports: it decides whether approval is due.
+      _showSnack(
+        nextSession.isPendingApproval
+            ? 'Submitted. Waiting for Admin/Accountant approval.'
+            : 'Reconciliation saved and return submitted.',
+      );
     } catch (_) {
       if (!mounted) return;
       setState(() {
@@ -199,10 +226,14 @@ class _EndOfDayReturnScreenState extends State<EndOfDayReturnScreen> {
     return Scaffold(
       key: _scaffoldKey,
       backgroundColor: const Color(0xFFF8FAF9),
-      drawer: const DeliveryPartnerSidebar(
-        currentRoute: AppRoutes.deliveryEndOfDay,
-      ),
-      bottomNavigationBar: const DeliveryBottomNavigation(currentIndex: -1),
+      drawer: _isPushed
+          ? null
+          : const DeliveryPartnerSidebar(
+              currentRoute: AppRoutes.deliveryEndOfDay,
+            ),
+      bottomNavigationBar: _isPushed
+          ? null
+          : const DeliveryBottomNavigation(currentIndex: -1),
       body: SafeArea(
         bottom: false,
         child: FutureBuilder<EndOfDaySession?>(
@@ -218,7 +249,8 @@ class _EndOfDayReturnScreenState extends State<EndOfDayReturnScreen> {
                 DeliveryTopBar(
                   title: _title,
                   subtitle: _subtitle,
-                  leadingIcon: _step == _EndOfDayStep.returnStock
+                  leadingIcon:
+                      _step == _EndOfDayStep.returnStock && !_isPushed
                       ? Icons.menu_rounded
                       : Icons.arrow_back_rounded,
                   onLeadingTap: _handleLeadingTap,
@@ -261,8 +293,28 @@ class _EndOfDayReturnScreenState extends State<EndOfDayReturnScreen> {
                                 )
                               : session == null || session.items.isEmpty
                               ? const EndOfDayEmptyState()
+                              : session.isPendingApproval &&
+                                    _step != _EndOfDayStep.summary
+                              ? const _ApprovalNotice(
+                                  title: 'Pending Approval',
+                                  message:
+                                      'This load is waiting for an Admin or '
+                                      'Accountant to approve the closure.',
+                                )
                               : Column(
                                   children: [
+                                    if (session.isRejected &&
+                                        _step != _EndOfDayStep.summary) ...[
+                                      _ApprovalNotice(
+                                        title: 'Closure rejected',
+                                        message:
+                                            session.rejectionReason.isEmpty
+                                            ? 'Check the quantities and submit '
+                                                  'again.'
+                                            : session.rejectionReason,
+                                      ),
+                                      const SizedBox(height: 12),
+                                    ],
                                     _EndOfDayProgress(
                                       step: _step,
                                       session: session,
@@ -300,18 +352,47 @@ class _EndOfDayReturnScreenState extends State<EndOfDayReturnScreen> {
         onDismissError: () => setState(() => _reconciliationError = null),
         onSubmit: _saveReconciliation,
       ),
-      _EndOfDayStep.summary => ReconciliationSummary(lines: _summaryLines),
+      _EndOfDayStep.summary => Column(
+        children: [
+          if (_submittedLines.isNotEmpty) ...[
+            _ApprovalNotice(
+              title: 'Submitted for return',
+              message: [
+                for (final line in _submittedLines)
+                  '${line.productName}: ${qty(line.returned ?? 0)}'
+                      '${(line.held ?? 0) > 0 ? ' (${qty(line.held!)} kept for open orders)' : ''}',
+              ].join('\n'),
+            ),
+            const SizedBox(height: 12),
+          ],
+          if (session.isPendingApproval) ...[
+            const _ApprovalNotice(
+              title: 'Pending Approval',
+              message:
+                  'The load closes and returns reach inventory only after '
+                  'an Admin or Accountant approves.',
+            ),
+            const SizedBox(height: 12),
+          ],
+          ReconciliationSummary(
+            lines: _summaryLines,
+            onDone: _isPushed ? () => Navigator.of(context).pop(true) : null,
+          ),
+        ],
+      ),
     };
   }
 
   void _handleLeadingTap() {
     if (_isSavingReconciliation) return;
-    if (_step == _EndOfDayStep.summary || _attempt.reconciled) {
-      _scaffoldKey.currentState?.openDrawer();
-      return;
-    }
-    if (_step == _EndOfDayStep.returnStock) {
-      _scaffoldKey.currentState?.openDrawer();
+    if (_step == _EndOfDayStep.summary ||
+        _step == _EndOfDayStep.returnStock ||
+        _attempt.reconciled) {
+      if (_isPushed) {
+        Navigator.of(context).pop(_step == _EndOfDayStep.summary);
+      } else {
+        _scaffoldKey.currentState?.openDrawer();
+      }
       return;
     }
     setState(() {
@@ -338,6 +419,30 @@ class _EndOfDayReturnScreenState extends State<EndOfDayReturnScreen> {
       _EndOfDayStep.summary =>
         'Physical count variance against expected closing stock.',
     };
+  }
+}
+
+class _ApprovalNotice extends StatelessWidget {
+  final String title;
+  final String message;
+
+  const _ApprovalNotice({required this.title, required this.message});
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: double.infinity,
+      child: EndOfDayCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(title, style: AppTextStyles.sectionHeading),
+            const SizedBox(height: 6),
+            Text(message, style: AppTextStyles.smallStrong),
+          ],
+        ),
+      ),
+    );
   }
 }
 

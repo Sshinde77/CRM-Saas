@@ -78,7 +78,7 @@ class _DeliveryAttendanceScreenState extends State<DeliveryAttendanceScreen>
 
   Future<void> _refresh() async {
     final request = _loadAttendance();
-    setState(() => _future = request);
+    setState(() { _future = request; });
     await request;
   }
 
@@ -113,7 +113,7 @@ class _DeliveryAttendanceScreenState extends State<DeliveryAttendanceScreen>
               ? 'Attendance saved. Refresh history.'
               : sent
               ? 'Attendance not confirmed. Refresh before retrying.'
-              : 'Unable to verify vehicle stock. Check your connection before checkout.';
+              : 'Unable to verify vehicle stock. Check your connection before logging out.';
         });
       }
     } finally {
@@ -129,7 +129,7 @@ class _DeliveryAttendanceScreenState extends State<DeliveryAttendanceScreen>
       ..showSnackBar(
         const SnackBar(
           behavior: SnackBarBehavior.floating,
-          content: Text("Close today's vehicle stock to check out."),
+          content: Text("Close today's vehicle stock to log out."),
         ),
       );
     Navigator.of(context).pushNamed(AppRoutes.deliveryEndOfDay).then((_) {
@@ -335,16 +335,16 @@ class _CheckpointsCard extends StatelessWidget {
           checkOutTime != null
               ? ListTile(
                   leading: const Icon(Icons.task_alt),
-                  title: const Text('Checked out'),
+                  title: const Text('Logged out'),
                   isThreeLine: true,
                   subtitle: Text(
-                    'Check-In: ${formatAttendanceTime(checkInTime)}\nCheck-Out: ${formatAttendanceTime(checkOutTime)}',
+                    'Login: ${formatAttendanceTime(checkInTime)}\nLogout: ${formatAttendanceTime(checkOutTime)}',
                   ),
                 )
               : checkInTime == null
               ? _CheckpointActionButton(
                   checkpoint: _CheckpointType.officeCheckIn,
-                  label: 'Check In',
+                  label: 'Login',
                   time: formatAttendanceTime(checkInTime),
                   recorded: false,
                   busy: busyTypes.contains(
@@ -389,7 +389,7 @@ class _CheckpointsCard extends StatelessWidget {
             const SizedBox(height: 14),
             _CheckpointActionButton(
               checkpoint: _CheckpointType.finalCheckOut,
-              label: 'Check Out',
+              label: 'Logout',
               time: formatAttendanceTime(checkOutTime),
               recorded: checkOutTime != null,
               busy: busyTypes.contains(_CheckpointType.finalCheckOut.apiValue),
@@ -968,8 +968,8 @@ class _HistoryHeaderRow extends StatelessWidget {
         children: [
           Expanded(flex: 4, child: _HeaderText('Date')),
           Expanded(flex: 3, child: _HeaderText('Status')),
-          Expanded(flex: 3, child: _HeaderText('Check In')),
-          Expanded(flex: 3, child: _HeaderText('Check Out')),
+          Expanded(flex: 3, child: _HeaderText('Login')),
+          Expanded(flex: 3, child: _HeaderText('Logout')),
         ],
       ),
     );
@@ -1312,7 +1312,7 @@ class _SurfaceCard extends StatelessWidget {
 enum _CheckpointType {
   officeCheckIn(
     'office_check_in',
-    'Office Check In',
+    'Office Login',
     Icons.login_rounded,
     AppColors.deliveryGreen,
     AppColors.deliveryGreenSoft,
@@ -1333,7 +1333,7 @@ enum _CheckpointType {
   ),
   finalCheckOut(
     'final_check_out',
-    'Final Check Out',
+    'Final Logout',
     Icons.logout_rounded,
     AppColors.deliveryBlue,
     AppColors.deliveryBlueSoft,

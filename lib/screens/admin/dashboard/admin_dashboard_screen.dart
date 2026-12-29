@@ -1,3 +1,4 @@
+import '../../../widgets/live_screen.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -55,7 +56,13 @@ class AdminDashboardScreen extends StatefulWidget {
   State<AdminDashboardScreen> createState() => _AdminDashboardScreenState();
 }
 
-class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
+class _AdminDashboardScreenState extends State<AdminDashboardScreen>
+    with LiveScreen {
+  @override
+  bool get visible => true;
+  @override
+  Future<void> reloadVisible() async => _loadDashboard(keepCurrent: true);
+
   static const Color _green = Color(0xFF08763A);
   static const Color _darkGreen = Color(0xFF00451F);
   static const Color _lime = Color(0xFF56D36F);
@@ -79,6 +86,20 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   void initState() {
     super.initState();
     _loadDashboard();
+    _showSavedDashboard();
+  }
+
+  Future<void> _showSavedDashboard() async {
+    final query = _dateQuery();
+    final range = _selectedRange;
+    final saved = await ApiService.peek(
+      () => _apiService.fetchAdminDashboard(
+        dateFrom: query.$1,
+        dateTo: query.$2,
+      ),
+    );
+    if (saved == null || !mounted || _selectedRange != range) return;
+    setState(() => _lastDashboard ??= saved);
   }
 
   @override

@@ -1,4 +1,5 @@
 ﻿import 'package:flutter/material.dart';
+import '../../constants/customer_options.dart';
 import '../../widgets/app_skeleton.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:flutter/services.dart';
@@ -2986,6 +2987,20 @@ class _ConvertLeadSheetState extends State<_ConvertLeadSheet> {
         ?.id;
   }
 
+  bool _optionsRequested = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_optionsRequested) return;
+    _optionsRequested = true;
+    final service = ApiProviderScope.maybeOf(context)?.service;
+    if (service == null) return;
+    loadCustomerOptions(service).then((_) {
+      if (mounted) setState(() {});
+    });
+  }
+
   @override
   void dispose() {
     _nameController.dispose();
@@ -3028,7 +3043,9 @@ class _ConvertLeadSheetState extends State<_ConvertLeadSheet> {
           _fieldLabel('Customer Type'),
           _dropdownBox<String>(
             value: _customerType,
-            items: const ['business', 'dealer', 'distributor', 'individual'],
+            items: [
+              for (final type in customerTypeOptions) type.toLowerCase(),
+            ],
             itemLabel: (v) => v[0].toUpperCase() + v.substring(1),
             onChanged: (v) => setState(() => _customerType = v ?? 'business'),
           ),

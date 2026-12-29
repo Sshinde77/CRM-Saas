@@ -504,7 +504,9 @@ class _PaymentCollectionScreenState extends State<PaymentCollectionScreen> {
                                   Navigator.of(context).push<CustomerModel>(
                                     MaterialPageRoute(
                                       builder: (_) =>
-                                          const CreateDeliveryCustomerScreen(),
+                                          const CreateDeliveryCustomerScreen(
+                                            showGoToOrders: false,
+                                          ),
                                     ),
                                   ),
                               onViewLocation: _openCustomerModelMap,

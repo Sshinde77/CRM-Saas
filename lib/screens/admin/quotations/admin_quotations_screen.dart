@@ -1,4 +1,6 @@
-﻿import '../../../models/list_pagination.dart';
+﻿import '../../../widgets/live_screen.dart';
+import '../../../widgets/saved_first.dart';
+import '../../../models/list_pagination.dart';
 import '../../../widgets/list_pagination_bar.dart';
 import 'package:flutter/material.dart';
 import '../../../widgets/app_skeleton.dart';
@@ -34,9 +36,14 @@ class AdminQuotationsScreen extends StatefulWidget {
   State<AdminQuotationsScreen> createState() => _AdminQuotationsScreenState();
 }
 
-class _AdminQuotationsScreenState extends State<AdminQuotationsScreen> {
+class _AdminQuotationsScreenState extends State<AdminQuotationsScreen>
+    with LiveScreen, SavedFirst {
+  @override
+  bool get visible => true;
+  @override
+  Future<void> reloadVisible() => _loadQuotations();
+
   final _pagination = ListPagination();
-  int _listRequest = 0;
   Future<void> _changeListPage() async {
     if (_pagination.isLoading) return;
     setState(() => _pagination.isLoading = true);
@@ -111,27 +118,17 @@ class _AdminQuotationsScreenState extends State<AdminQuotationsScreen> {
     super.dispose();
   }
 
-  Future<void> _loadQuotations() async {
-    final listRequest = ++_listRequest;
-    _pagination.filter([_searchController.text, _selectedStatus].join('|'));
-    setState(() {
-      _isLoading = true;
-      _errorMessage = null;
-    });
-    try {
-      final items = await _apiProvider.fetchQuotations(pagination: _pagination);
-      if (!mounted || listRequest != _listRequest) return;
-      setState(() {
-        _quotations = items.map(_QuotationRecord.fromJson).toList();
-        _isLoading = false;
-      });
-    } catch (error) {
-      if (!mounted || listRequest != _listRequest) return;
-      setState(() {
-        _errorMessage = error.toString();
-        _isLoading = false;
-      });
-    }
+  Future<void> _loadQuotations() {
+    final filters = [_searchController.text, _selectedStatus].join('|');
+    _pagination.filter(filters);
+    return loadSavedFirst(
+      view: '$filters|${_pagination.page}|${_pagination.pageSize}',
+      fetch: () => _apiProvider.fetchQuotations(pagination: _pagination),
+      show: (items) =>
+          _quotations = items.map(_QuotationRecord.fromJson).toList(),
+      loading: (value) => _isLoading = value,
+      failed: (error) => _errorMessage = error?.toString(),
+    );
   }
 
   List<_QuotationRecord> _filteredQuotations() {

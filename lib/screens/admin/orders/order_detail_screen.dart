@@ -1,4 +1,5 @@
-﻿import 'package:flutter/material.dart';
+﻿import '../../../widgets/app_image.dart';
+import 'package:flutter/material.dart';
 import '../../../widgets/app_skeleton.dart';
 import '../../../widgets/order_whatsapp_card.dart';
 
@@ -625,8 +626,7 @@ class _CustomerAvatar extends StatelessWidget {
       ),
       child: url.isEmpty
           ? fallback
-          : Image.network(
-              url,
+          : Image(image: appImage(url),
               fit: BoxFit.cover,
               errorBuilder: (_, _, _) => fallback,
             ),
@@ -801,8 +801,7 @@ class _OrderProductThumb extends StatelessWidget {
               color: AppColors.textLightMuted,
               size: 22,
             )
-          : Image.network(
-              url,
+          : Image(image: appImage(url),
               fit: BoxFit.cover,
               errorBuilder: (context, error, stackTrace) {
                 return const Icon(

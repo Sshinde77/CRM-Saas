@@ -168,7 +168,7 @@ class _AdminRecordsState extends State<AdminRecordsScreen> {
     onPressed: action || busy
         ? null
         : () => perform(
-            start ? 'Check yourself in now?' : 'Check yourself out now?',
+            start ? 'Log yourself in now?' : 'Log yourself out now?',
             (p) async {
               await p.service.checkInAttendance(
                 start ? 'office_check_in' : 'final_check_out',
@@ -180,7 +180,7 @@ class _AdminRecordsState extends State<AdminRecordsScreen> {
               await load();
             },
           ),
-    child: Text(start ? 'Check in' : 'Check out'),
+    child: Text(start ? 'Login' : 'Logout'),
   );
   Widget card(RecordMap row) {
     final values = visibleFields(row);

@@ -1,5 +1,6 @@
 // ignore_for_file: unused_field, unused_element, prefer_final_fields
 
+import '../../../widgets/app_image.dart';
 import 'package:flutter/material.dart';
 
 import 'package:crm_saas/core/theme/app_text_styles.dart';
@@ -400,8 +401,7 @@ class _AccountScreenState extends State<AccountScreen> {
     }
 
     return ClipOval(
-      child: Image.network(
-        logoUrl,
+      child: Image(image: appImage(logoUrl),
         width: 72,
         height: 72,
         fit: BoxFit.cover,
@@ -431,8 +431,7 @@ class _AccountScreenState extends State<AccountScreen> {
     }
 
     return ClipOval(
-      child: Image.network(
-        photoUrl,
+      child: Image(image: appImage(photoUrl),
         width: 56,
         height: 56,
         fit: BoxFit.cover,

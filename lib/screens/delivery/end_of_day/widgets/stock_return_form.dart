@@ -10,7 +10,10 @@ class StockReturnForm extends StatefulWidget {
   final String? error;
   final bool isSaving;
   final VoidCallback onDismissError;
-  final Future<void> Function(Map<String, double> returns) onSubmit;
+  /// [edited] holds the lines the partner typed in. The others are left for
+  /// the server, which keeps back stock needed for open deliveries.
+  final Future<void> Function(Map<String, double> returns, Set<String> edited)
+  onSubmit;
 
   const StockReturnForm({
     super.key,
@@ -27,6 +30,7 @@ class StockReturnForm extends StatefulWidget {
 
 class _StockReturnFormState extends State<StockReturnForm> {
   final Map<String, TextEditingController> _controllers = {};
+  final Set<String> _edited = {};
 
   @override
   void initState() {
@@ -40,6 +44,7 @@ class _StockReturnFormState extends State<StockReturnForm> {
     if (oldWidget.session.id != widget.session.id) {
       _disposeControllers();
       _controllers.clear();
+      _edited.clear();
       _syncControllers();
     }
   }
@@ -59,7 +64,7 @@ class _StockReturnFormState extends State<StockReturnForm> {
   void _syncControllers() {
     for (final item in widget.session.items) {
       _controllers[item.id] = TextEditingController(
-        text: qty(item.returnedQuantity),
+        text: qty(item.suggestedReturn),
       );
     }
   }
@@ -67,7 +72,7 @@ class _StockReturnFormState extends State<StockReturnForm> {
   bool _hasInvalidReturn() {
     for (final item in widget.session.items) {
       final value = _valueFor(item);
-      if (value < 0 || value > item.expectedClosingQuantity) return true;
+      if (value < 0 || value > item.returnableQuantity) return true;
     }
     return false;
   }
@@ -86,7 +91,7 @@ class _StockReturnFormState extends State<StockReturnForm> {
     for (final item in widget.session.items) {
       returns[item.id] = _valueFor(item);
     }
-    await widget.onSubmit(returns);
+    await widget.onSubmit(returns, {..._edited});
   }
 
   @override
@@ -110,6 +115,15 @@ class _StockReturnFormState extends State<StockReturnForm> {
                 child: Text(
                   'Stock Return',
                   style: AppTextStyles.sectionHeading,
+                ),
+              ),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(14, 0, 14, 12),
+                child: Text(
+                  'Filled in as loaded minus delivered. Stock needed for open '
+                  'orders stays on the vehicle and is not returned. Change a '
+                  'quantity only if what you are returning is different.',
+                  style: AppTextStyles.smallStrong,
                 ),
               ),
               const Divider(height: 1, color: Color(0xFFE9EDF5)),
@@ -141,7 +155,7 @@ class _StockReturnFormState extends State<StockReturnForm> {
                             ),
                           )
                         : const Icon(Icons.save_outlined, size: 18),
-                    label: const Text('Save End of Day Return'),
+                    label: const Text('Continue to Stock Count'),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppColors.primary,
                       foregroundColor: Colors.white,
@@ -165,7 +179,7 @@ class _StockReturnFormState extends State<StockReturnForm> {
 
   Widget _returnRow(EndOfDayStockItem item) {
     final value = _valueFor(item);
-    final invalid = value > item.expectedClosingQuantity || value < 0;
+    final invalid = value > item.returnableQuantity || value < 0;
 
     return Container(
       padding: const EdgeInsets.all(10),
@@ -232,7 +246,7 @@ class _StockReturnFormState extends State<StockReturnForm> {
                     enabled: !widget.isSaving,
                     keyboardType: TextInputType.number,
                     textAlign: TextAlign.center,
-                    onChanged: (_) => setState(() {}),
+                    onChanged: (_) => setState(() => _edited.add(item.id)),
                     decoration: InputDecoration(
                       hintText: 'Return',
                       filled: true,

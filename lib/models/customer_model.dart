@@ -116,6 +116,8 @@ class CustomerModel {
   final String? profilePhotoUrl;
   final String? industry;
   final String? category;
+  final String? customerType;
+  final String? customerCategory;
   final String? email;
   final String? phone;
   final String? contactPerson;
@@ -168,6 +170,8 @@ class CustomerModel {
     required this.profilePhotoUrl,
     required this.industry,
     required this.category,
+    this.customerType,
+    this.customerCategory,
     required this.email,
     required this.phone,
     required this.contactPerson,
@@ -279,6 +283,12 @@ class CustomerModel {
         'customer_category',
         'type',
         'business_type',
+      ]),
+      customerType: _nullableStringValueFromSources(stringSources, const [
+        'customer_type',
+      ]),
+      customerCategory: _nullableStringValueFromSources(stringSources, const [
+        'customer_category',
       ]),
       email: _nullableStringValueFromSources(stringSources, const [
         'email',
@@ -496,6 +506,8 @@ class CustomerModel {
       'profile_photo_url': profilePhotoUrl,
       'industry': industry,
       'category': category,
+      'customer_type': customerType,
+      'customer_category': customerCategory,
       'email': email,
       'phone': phone,
       'contact_person': contactPerson,
@@ -1170,6 +1182,7 @@ class CustomerCreateRequest {
   final String? businessName;
   final String? profileImageId;
   final String? customerType;
+  final String? customerCategory;
   final String? contactPerson;
   final String? phone;
   final String? email;
@@ -1199,6 +1212,7 @@ class CustomerCreateRequest {
     this.businessName,
     this.profileImageId,
     this.customerType,
+    this.customerCategory,
     this.contactPerson,
     this.phone,
     this.email,
@@ -1266,6 +1280,8 @@ class CustomerCreateRequest {
     final basicInformation = <String, dynamic>{
       if (customerType?.trim().isNotEmpty == true)
         'customer_type': customerType!.trim(),
+      if (customerCategory?.trim().isNotEmpty == true)
+        'customer_category': customerCategory!.trim(),
       if (name?.trim().isNotEmpty == true) 'customer_name': name!.trim(),
       if ((businessName ?? name)?.trim().isNotEmpty == true)
         'legal_business_name': (businessName ?? name)!.trim(),
@@ -1341,6 +1357,8 @@ class CustomerUpdateRequest {
   final String? assignedSalesOfficerId;
   final int? creditLimit;
   final String? category;
+  final String? customerType;
+  final String? customerCategory;
   final String? notes;
   final bool? isActive;
   final String? gstCertificateId;
@@ -1363,6 +1381,8 @@ class CustomerUpdateRequest {
     this.assignedSalesOfficerId,
     this.creditLimit,
     this.category,
+    this.customerType,
+    this.customerCategory,
     this.notes,
     this.isActive,
     this.gstCertificateId,
@@ -1409,6 +1429,17 @@ class CustomerUpdateRequest {
     put('assigned_sales_officer_id', assignedSalesOfficerId);
     put('credit_limit', creditLimit);
     put('category', category);
+    // PATCH only touches the fields sent, so a partial section is safe.
+    final basicInformation = <String, dynamic>{
+      if (customerType?.trim().isNotEmpty == true)
+        'customer_type': customerType!.trim(),
+      if (customerCategory?.trim().isNotEmpty == true)
+        'customer_category': customerCategory!.trim(),
+    };
+    put(
+      'basic_information',
+      basicInformation.isEmpty ? null : basicInformation,
+    );
     put('notes', notes);
     put('is_active', isActive);
     putDocument('gst_certificate_id', gstCertificateId);

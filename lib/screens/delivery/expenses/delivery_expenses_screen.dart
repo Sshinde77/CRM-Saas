@@ -1,3 +1,4 @@
+import '../../../widgets/app_image.dart';
 import '../../../models/list_pagination.dart';
 import '../../../widgets/list_pagination_bar.dart';
 
@@ -103,7 +104,7 @@ class _DeliveryExpensesScreenState extends State<DeliveryExpensesScreen> {
 
   Future<void> _refresh() async {
     final next = _load();
-    setState(() => _future = next);
+    setState(() { _future = next; });
     await next;
   }
 
@@ -1045,8 +1046,7 @@ class _ReceiptPreview extends StatelessWidget {
             child: Stack(
               fit: StackFit.expand,
               children: [
-                Image.network(
-                  _absoluteUrl(receiptUrl),
+                Image(image: appImage(_absoluteUrl(receiptUrl)),
                   fit: BoxFit.contain,
                   loadingBuilder: (context, child, progress) => progress == null
                       ? child
@@ -1154,8 +1154,7 @@ class _FullReceiptPage extends StatelessWidget {
           minScale: 0.8,
           maxScale: 5,
           child: Center(
-            child: Image.network(
-              _absoluteUrl(receiptUrl),
+            child: Image(image: appImage(_absoluteUrl(receiptUrl)),
               fit: BoxFit.contain,
               loadingBuilder: (context, child, progress) => progress == null
                   ? child

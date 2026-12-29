@@ -1,3 +1,6 @@
+import '../../../widgets/app_image.dart';
+import '../../../widgets/live_screen.dart';
+import '../../../widgets/saved_first.dart';
 import '../../../models/list_pagination.dart';
 import '../../../widgets/list_pagination_bar.dart';
 import 'package:flutter/material.dart';
@@ -18,9 +21,14 @@ class ProductsScreen extends StatefulWidget {
   State<ProductsScreen> createState() => _ProductsScreenState();
 }
 
-class _ProductsScreenState extends State<ProductsScreen> {
+class _ProductsScreenState extends State<ProductsScreen>
+    with LiveScreen, SavedFirst {
+  @override
+  bool get visible => true;
+  @override
+  Future<void> reloadVisible() => _loadProducts();
+
   final _pagination = ListPagination();
-  int _listRequest = 0;
   Future<void> _changeListPage() async {
     if (_pagination.isLoading) return;
     setState(() => _pagination.isLoading = true);
@@ -176,42 +184,38 @@ class _ProductsScreenState extends State<ProductsScreen> {
     super.dispose();
   }
 
-  Future<void> _loadProducts() async {
-    final listRequest = ++_listRequest;
-    _pagination.filter([_query, _selectedCategory, _selectedBrand].join('|'));
-    setState(() {
-      _isLoading = true;
-      _errorMessage = null;
-    });
-    try {
-      final results = await Future.wait([
+  Future<void> _loadProducts() {
+    final filters = [_query, _selectedCategory, _selectedBrand].join('|');
+    _pagination.filter(filters);
+    return loadSavedFirst(
+      view: '$filters|${_pagination.page}|${_pagination.pageSize}',
+      fetch: () => Future.wait([
         _apiProvider.fetchProducts(
           pagination: _pagination,
           search: _query.trim().isEmpty ? null : _query.trim(),
         ),
         _apiProvider.fetchCategories(),
         _apiProvider.fetchBrands(),
-      ]);
-      final products = results[0].map(_ProductItem.fromJson).toList();
-      final categories =
-          results[1]
-              .map(
-                (item) => _productText(item, const ['name', 'category_name']),
-              )
-              .where((value) => value.trim().isNotEmpty)
-              .toSet()
-              .toList()
-            ..sort();
-      final brands =
-          results[2]
-              .map((item) => _productText(item, const ['name']))
-              .where((value) => value.trim().isNotEmpty)
-              .toSet()
-              .toList()
-            ..sort();
-      if (!mounted || listRequest != _listRequest) return;
-      setState(() {
-        _products = products;
+      ]),
+      show: (results) {
+        final categories =
+            results[1]
+                .map(
+                  (item) =>
+                      _productText(item, const ['name', 'category_name']),
+                )
+                .where((value) => value.trim().isNotEmpty)
+                .toSet()
+                .toList()
+              ..sort();
+        final brands =
+            results[2]
+                .map((item) => _productText(item, const ['name']))
+                .where((value) => value.trim().isNotEmpty)
+                .toSet()
+                .toList()
+              ..sort();
+        _products = results[0].map(_ProductItem.fromJson).toList();
         _categories = ['All Categories', ...categories];
         _brands = ['All Brands', ...brands];
         if (!_categories.contains(_selectedCategory)) {
@@ -220,15 +224,10 @@ class _ProductsScreenState extends State<ProductsScreen> {
         if (!_brands.contains(_selectedBrand)) {
           _selectedBrand = 'All Brands';
         }
-        _isLoading = false;
-      });
-    } catch (error) {
-      if (!mounted || listRequest != _listRequest) return;
-      setState(() {
-        _errorMessage = error.toString();
-        _isLoading = false;
-      });
-    }
+      },
+      loading: (value) => _isLoading = value,
+      failed: (error) => _errorMessage = error?.toString(),
+    );
   }
 
   List<_ProductItem> get _filteredProducts {
@@ -726,8 +725,7 @@ class _ProductsScreenState extends State<ProductsScreen> {
         },
       );
     } else if (imageUrl != null && imageUrl.isNotEmpty) {
-      visualChild = Image.network(
-        imageUrl,
+      visualChild = Image(image: appImage(imageUrl),
         width: size,
         height: size,
         fit: BoxFit.cover,

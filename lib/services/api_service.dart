@@ -14,8 +14,10 @@ import '../models/field_work.dart';
 import '../models/admin_dashboard_model.dart';
 import '../models/customer_activity_models.dart';
 import '../models/customer_model.dart';
+import '../models/customer_overview.dart';
 import '../models/delivery_detail_model.dart';
 import '../models/delivery_expense_model.dart';
+import 'offline_cache.dart';
 import '../models/auth_models.dart';
 import '../models/app_user.dart';
 import '../models/list_pagination.dart';
@@ -30,7 +32,15 @@ class ApiException implements Exception {
   final String message;
   final String? code;
 
-  const ApiException({this.statusCode, required this.message, this.code});
+  /// Raw error response, for callers that need structured details.
+  final String? body;
+
+  const ApiException({
+    this.statusCode,
+    required this.message,
+    this.code,
+    this.body,
+  });
 
   @override
   String toString() => message;
@@ -84,7 +94,91 @@ class ApiService {
   // Keep loaded list/detail/page responses available for the active app
   // session. Once fresh data expires, callers still receive the cached
   // response immediately while a background GET refreshes it.
-  static const Duration _staleResponseTtl = Duration(hours: 1);
+  static const Duration _staleResponseTtl = Duration(hours: 24);
+  static const Duration _assetCacheTtl = Duration(hours: 1);
+  static const int _persistedBodyLimit = 512 * 1024;
+
+  /// Increases when data may have changed: after a successful save, or when a
+  /// push notification arrives. Visible screens listen and reload.
+  static final ValueNotifier<int> dataChanges = ValueNotifier<int>(0);
+
+  /// Called once when the server rejects the saved session.
+  static VoidCallback? onSessionExpired;
+
+  static Future<bool>? _refreshInFlight;
+
+  /// Runs [load] using only saved responses, without touching the network.
+  /// Returns null unless everything it needs was already saved. Screens use it
+  /// to show the last known data while the real request is running.
+  static Future<T?> peek<T>(Future<T> Function() load) async {
+    if (_responseCache.isEmpty) return null;
+    final probe = _CacheProbe();
+    try {
+      final value = await runZoned(load, zoneValues: {#apiPeek: probe});
+      return probe.missed ? null : value;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Turns on the encrypted on-device cache. Call after the session is restored.
+  static Future<void> enableOfflineCache() async {
+    final saved = await OfflineCache.instance.open();
+    if ((_accessToken ?? '').isEmpty) {
+      await OfflineCache.instance.clear();
+      return;
+    }
+    final now = DateTime.now();
+    for (final row in saved) {
+      try {
+        final storedAt = DateTime.fromMillisecondsSinceEpoch(row['t'] as int);
+        if (now.difference(storedAt) >= _staleResponseTtl) continue;
+        _responseCache[row['k'] as String] = _CachedApiResponse(
+          response: http.Response.bytes(
+            base64Decode(row['b'] as String),
+            200,
+            headers: Map<String, String>.from(row['h'] as Map),
+          ),
+          storedAt: storedAt,
+          // Saved data is only for first paint, never served as fresh.
+          restored: true,
+        );
+      } catch (_) {}
+    }
+  }
+
+  static List<Map<String, dynamic>> _persistableCache() => [
+    for (final entry in _responseCache.entries)
+      if (!entry.key.startsWith('asset|') &&
+          entry.value.response.bodyBytes.length <= _persistedBodyLimit)
+        {
+          'k': entry.key,
+          't': entry.value.storedAt.millisecondsSinceEpoch,
+          'h': entry.value.response.headers,
+          'b': base64Encode(entry.value.response.bodyBytes),
+        },
+  ];
+
+  /// Marks all cached data as out of date and tells open screens to reload.
+  static void notifyRemoteChange() {
+    markCacheStale();
+    dataChanges.value++;
+  }
+
+  /// The next request for anything goes to the server. Saved data is kept for
+  /// [peek].
+  static void markCacheStale() {
+    _cacheGeneration++;
+    _inFlightGets.clear();
+    for (final key in _responseCache.keys.toList()) {
+      final entry = _responseCache[key]!;
+      _responseCache[key] = _CachedApiResponse(
+        response: entry.response,
+        storedAt: entry.storedAt,
+        restored: true,
+      );
+    }
+  }
   static const int _responseCacheLimit = 100;
 
   ApiService({http.Client? client, String? baseUrl})
@@ -112,7 +206,7 @@ class ApiService {
     final cacheKey = 'asset|$uri';
     final now = DateTime.now();
     final cached = _responseCache[cacheKey];
-    if (cached != null && now.difference(cached.storedAt) < _staleResponseTtl) {
+    if (cached != null && now.difference(cached.storedAt) < _assetCacheTtl) {
       return cached.response.bodyBytes;
     }
     if (cached != null) _responseCache.remove(cacheKey);
@@ -554,7 +648,8 @@ class ApiService {
       throw const ApiException(message: 'Missing access token.');
     }
 
-    final response = await _sendUncached(
+    // Never served as fresh (see _cacheTtlForEndpoint), only saved for peek.
+    final response = await _send(
       method: 'GET',
       endpoint: ApiEndpoints.authMe,
       requiresAuth: true,
@@ -1166,6 +1261,20 @@ class ApiService {
     );
   }
 
+  /// Posts a pending field collection to the customer's balance.
+  Future<void> confirmDeliveryCollection(String collectionId) async {
+    final id = collectionId.trim();
+    if (id.isEmpty) {
+      throw const ApiException(message: 'Missing collection id.');
+    }
+    await _send(
+      method: 'POST',
+      endpoint: ApiEndpoints.deliveryCollectionReconcile(id),
+      requiresAuth: true,
+      body: const {},
+    );
+  }
+
   Future<Map<String, dynamic>> fetchDeliveryCollectionsView({
     required String view,
     String? status,
@@ -1657,6 +1766,48 @@ class ApiService {
     );
   }
 
+  /// Creates the order and completes its delivery in one request. Retrying
+  /// with the same [idempotencyKey] and body never creates a second order.
+  Future<Map<String, dynamic>> createOrderAndDeliver({
+    required Map<String, dynamic> request,
+    required String idempotencyKey,
+  }) async {
+    final response = await _sendUncached(
+      method: 'POST',
+      endpoint: ApiEndpoints.ordersCreateAndDeliver,
+      requiresAuth: true,
+      body: request,
+      timeout: const Duration(seconds: 60),
+      extraHeaders: {'Idempotency-Key': idempotencyKey},
+    );
+    // The new order changes orders, stock, deliveries and balances.
+    _invalidateCacheForEndpoint(ApiEndpoints.ordersList);
+    return _requireDecodedMap(
+      response.body.trim(),
+      fallbackMessage: 'Invalid create order response.',
+    );
+  }
+
+  Future<CustomerOverview> fetchCustomerOverview(String customerId) async {
+    final id = customerId.trim();
+    if (id.isEmpty) {
+      throw const ApiException(message: 'Missing customer id.');
+    }
+
+    // Uncached: photo and document links in the response expire.
+    final response = await _sendUncached(
+      method: 'GET',
+      endpoint: ApiEndpoints.customersOverview(id),
+      requiresAuth: true,
+    );
+    return CustomerOverview.fromJson(
+      _requireDecodedMap(
+        response.body.trim(),
+        fallbackMessage: 'Invalid customer overview response.',
+      ),
+    );
+  }
+
   Future<Map<String, dynamic>> updateOrder({
     required String orderId,
     required Map<String, dynamic> request,
@@ -1999,6 +2150,52 @@ class ApiService {
     );
   }
 
+  /// The shared Customer Type values and Category suggestions.
+  Future<Map<String, dynamic>> fetchCustomerTypes() async {
+    final response = await _send(
+      method: 'GET',
+      endpoint: '${ApiEndpoints.customersList}/types',
+      requiresAuth: true,
+    );
+    return _requireDecodedMap(
+      response.body.trim(),
+      fallbackMessage: 'Invalid customer types response.',
+    );
+  }
+
+  /// Every load waiting for closure approval (Admin / Accountant).
+  Future<List<Map<String, dynamic>>> fetchPendingClosures() async {
+    final response = await _send(
+      method: 'GET',
+      endpoint: '${ApiEndpoints.vehicleStock}/closures/pending',
+      requiresAuth: true,
+    );
+    final decoded = _tryDecodeBody(response.body.trim());
+    if (decoded is! List) {
+      throw const ApiException(message: 'Invalid closure list response.');
+    }
+    return decoded.whereType<Map<String, dynamic>>().toList();
+  }
+
+  /// Approves a closure request, or rejects it when [rejectReason] is given.
+  Future<void> reviewVehicleStockClosure({
+    required String sessionId,
+    String? rejectReason,
+  }) async {
+    final id = sessionId.trim();
+    if (id.isEmpty) {
+      throw const ApiException(message: 'Missing vehicle stock session id.');
+    }
+    await _send(
+      method: 'POST',
+      endpoint: rejectReason == null
+          ? ApiEndpoints.vehicleStockApprove(id)
+          : ApiEndpoints.vehicleStockReject(id),
+      requiresAuth: true,
+      body: {'reason': ?rejectReason},
+    );
+  }
+
   Future<Map<String, dynamic>> reconcileVehicleStock({
     required String sessionId,
     required Map<String, dynamic> payload,
@@ -2067,6 +2264,20 @@ class ApiService {
           [decoded];
     }
     throw const ApiException(message: 'Invalid attendance response.');
+  }
+
+  /// Company Admin correction for a staff member who forgot to log out.
+  Future<void> setAttendanceLogout(String recordId, DateTime logout) async {
+    final id = recordId.trim();
+    if (id.isEmpty) {
+      throw const ApiException(message: 'Missing attendance record id.');
+    }
+    await _send(
+      method: 'PATCH',
+      endpoint: ApiEndpoints.attendanceRecord(id),
+      requiresAuth: true,
+      body: {'final_check_out': logout.toUtc().toIso8601String()},
+    );
   }
 
   Future<Map<String, dynamic>> checkInAttendance(String type) async {
@@ -2654,6 +2865,24 @@ class ApiService {
       queryParameters: _cleanQuery({'search': search}),
       candidateKeys: const ['brands', 'data', 'items', 'results'],
       fallbackMessage: 'Invalid brands response.',
+    );
+  }
+
+  Future<List<Map<String, dynamic>>> fetchPurchases({String? supplierId}) {
+    return fetchRawList(
+      endpoint: ApiEndpoints.purchasesList,
+      queryParameters: _cleanQuery({'supplier_id': supplierId}),
+      candidateKeys: const ['purchases', 'data', 'items', 'results'],
+      fallbackMessage: 'Invalid purchases response.',
+    );
+  }
+
+  Future<void> createPurchase(Map<String, dynamic> body) async {
+    await _send(
+      method: 'POST',
+      endpoint: ApiEndpoints.purchasesList,
+      requiresAuth: true,
+      body: body,
     );
   }
 
@@ -3854,15 +4083,17 @@ class ApiService {
   }) async {
     queryParameters = {...?queryParameters, ...?pagination?.query};
     final normalizedMethod = method.toUpperCase();
-    if (normalizedMethod == 'GET' && endpoint == ApiEndpoints.deliveriesList) {
-      return _sendUncached(
-        method: method,
-        endpoint: endpoint,
-        requiresAuth: requiresAuth,
-        queryParameters: queryParameters,
-        timeout: timeout,
-        retryOnTimeout: retryOnTimeout,
-      );
+    final probe = Zone.current[#apiPeek];
+    if (probe is _CacheProbe) {
+      final saved = normalizedMethod == 'GET'
+          ? _responseCache[_getCacheKey(
+              _apiUri(endpoint, queryParameters: queryParameters),
+              requiresAuth: requiresAuth,
+            )]
+          : null;
+      if (saved != null) return saved.response;
+      probe.missed = true;
+      throw const ApiException(message: 'Not cached.');
     }
     if (normalizedMethod != 'GET') {
       final response = await _sendUncached(
@@ -3875,6 +4106,7 @@ class ApiService {
         retryOnTimeout: retryOnTimeout,
       );
       _invalidateCacheForEndpoint(endpoint);
+      if (_changesData(endpoint)) dataChanges.value++;
       return response;
     }
 
@@ -3883,10 +4115,12 @@ class ApiService {
     final now = DateTime.now();
     final cached = _responseCache[cacheKey];
     final cacheTtl = _cacheTtlForEndpoint(endpoint);
-    if (cached != null && now.difference(cached.storedAt) < cacheTtl) {
+    // An expired entry stays until replaced, so peek() can still show it.
+    if (cached != null &&
+        !cached.restored &&
+        now.difference(cached.storedAt) < cacheTtl) {
       return cached.response;
     }
-    if (cached != null) _responseCache.remove(cacheKey);
 
     final existingRequest = _inFlightGets[cacheKey];
     if (existingRequest != null) return existingRequest;
@@ -3914,7 +4148,15 @@ class ApiService {
     }
   }
 
+  static bool _changesData(String endpoint) =>
+      !endpoint.startsWith('/auth') && !endpoint.startsWith('/push');
+
   static Duration _cacheTtlForEndpoint(String endpoint) {
+    // Deliveries are always requested again.
+    if (endpoint == ApiEndpoints.deliveriesList ||
+        endpoint == ApiEndpoints.authMe) {
+      return Duration.zero;
+    }
     if (endpoint.startsWith('/orders') ||
         endpoint.startsWith('/dashboard') ||
         endpoint.startsWith('/inventory') ||
@@ -3937,13 +4179,22 @@ class ApiService {
     Map<String, String>? queryParameters,
     Duration? timeout,
     bool retryOnTimeout = false,
+    Map<String, String> extraHeaders = const {},
   }) async {
+    final probe = Zone.current[#apiPeek];
+    if (probe is _CacheProbe) {
+      probe.missed = true;
+      throw const ApiException(message: 'Not cached.');
+    }
     final uri = _apiUri(endpoint, queryParameters: queryParameters);
     final encodedBody = body == null ? null : jsonEncode(body);
 
     final attempts = retryOnTimeout ? 2 : 1;
     final effectiveTimeout = timeout ?? ApiConstants.requestTimeout;
-    var headers = _buildHeaders(requiresAuth: requiresAuth);
+    var headers = {
+      ..._buildHeaders(requiresAuth: requiresAuth),
+      ...extraHeaders,
+    };
     var unauthorizedRetryUsed = false;
 
     var attempt = 1;
@@ -3978,9 +4229,20 @@ class ApiService {
               requiresAuth &&
               !unauthorizedRetryUsed) {
             unauthorizedRetryUsed = true;
-            final refreshed = await _refreshAccessToken();
+            final sentToken = headers.entries
+                .where((e) => e.key.toLowerCase() == 'authorization')
+                .map((e) => e.value)
+                .join();
+            final refreshed =
+                (_accessToken != null &&
+                    sentToken.isNotEmpty &&
+                    !sentToken.endsWith(_accessToken!)) ||
+                await _refreshAccessToken();
             if (refreshed) {
-              headers = _buildHeaders(requiresAuth: requiresAuth);
+              headers = {
+                ..._buildHeaders(requiresAuth: requiresAuth),
+                ...extraHeaders,
+              };
               if (kDebugMode) {
                 debugPrint(
                   '[API RETRY] $method ${_safeUriForLog(uri)} -> retrying after token refresh',
@@ -3997,6 +4259,7 @@ class ApiService {
               response.statusCode,
               _extractErrorMessage(response.body.trim()),
             ),
+            body: response.body,
           );
         }
 
@@ -4052,10 +4315,10 @@ class ApiService {
     throw const ApiException(message: 'API request failed.');
   }
 
-  String _getCacheKey(Uri uri, {required bool requiresAuth}) {
-    final token = requiresAuth ? (_accessToken ?? '') : '';
-    return '${requiresAuth ? token.hashCode : 'public'}|$uri';
-  }
+  // The whole cache is cleared whenever the signed-in user changes, so the key
+  // does not need the token (which changes on every refresh).
+  String _getCacheKey(Uri uri, {required bool requiresAuth}) =>
+      '${requiresAuth ? 'auth' : 'public'}|$uri';
 
   void _storeCachedResponse(String key, http.Response response) {
     final now = DateTime.now();
@@ -4066,12 +4329,14 @@ class ApiService {
       _responseCache.remove(_responseCache.keys.first);
     }
     _responseCache[key] = _CachedApiResponse(response: response, storedAt: now);
+    OfflineCache.instance.scheduleSave(_persistableCache);
   }
 
   static void _invalidateResponseCache() {
     _cacheGeneration++;
     _inFlightGets.clear();
     _responseCache.clear();
+    unawaited(OfflineCache.instance.clear());
   }
 
   // Removes only cache entries relevant to the mutated endpoint, leaving
@@ -4114,6 +4379,7 @@ class ApiService {
     _responseCache.removeWhere(
       (key, _) => domains.any((d) => key.contains('/$d')),
     );
+    OfflineCache.instance.scheduleSave(_persistableCache);
   }
 
   Future<http.Response> _sendMultipart({
@@ -4175,7 +4441,15 @@ class ApiService {
               requiresAuth &&
               !unauthorizedRetryUsed) {
             unauthorizedRetryUsed = true;
-            final refreshed = await _refreshAccessToken();
+            final sentToken = headers.entries
+                .where((e) => e.key.toLowerCase() == 'authorization')
+                .map((e) => e.value)
+                .join();
+            final refreshed =
+                (_accessToken != null &&
+                    sentToken.isNotEmpty &&
+                    !sentToken.endsWith(_accessToken!)) ||
+                await _refreshAccessToken();
             if (refreshed) {
               headers = _buildMultipartHeaders(requiresAuth: requiresAuth);
               if (kDebugMode) {
@@ -4197,6 +4471,7 @@ class ApiService {
         }
 
         _invalidateResponseCache();
+        dataChanges.value++;
         return response;
       } on TimeoutException catch (error) {
         _logTransportError(
@@ -4237,10 +4512,15 @@ class ApiService {
     throw const ApiException(message: 'API request failed.');
   }
 
-  Future<bool> _refreshAccessToken() async {
+  Future<bool> _refreshAccessToken() =>
+      _refreshInFlight ??= _performTokenRefresh().whenComplete(() {
+        _refreshInFlight = null;
+      });
+
+  Future<bool> _performTokenRefresh() async {
     final refreshToken = _refreshToken?.trim();
     if (refreshToken == null || refreshToken.isEmpty) {
-      _clearTokens();
+      await _expireSession();
       return false;
     }
 
@@ -4273,20 +4553,21 @@ class ApiService {
         body: response.body,
       );
 
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        _clearTokens();
+      // A newer login or a logout happened while we were waiting.
+      if (_refreshToken?.trim() != refreshToken) return false;
+      if (const [400, 401, 403].contains(response.statusCode)) {
+        await _expireSession();
         return false;
       }
+      // Server or network trouble: keep the session and try again later.
+      if (response.statusCode < 200 || response.statusCode >= 300) return false;
 
       final decoded = _requireDecodedMap(
         response.body.trim(),
         fallbackMessage: 'Invalid refresh token response.',
       );
       final newAccessToken = _extractToken(decoded);
-      if (newAccessToken == null || newAccessToken.isEmpty) {
-        _clearTokens();
-        return false;
-      }
+      if (newAccessToken == null || newAccessToken.isEmpty) return false;
 
       final newRefreshToken = _extractRefreshToken(decoded);
       _accessToken = newAccessToken;
@@ -4307,6 +4588,15 @@ class ApiService {
       }
       return false;
     }
+  }
+
+  static Future<void> _expireSession() async {
+    final hadSession = (_accessToken ?? '').isNotEmpty;
+    _clearTokens();
+    try {
+      await _clearPersistedAuthState();
+    } catch (_) {}
+    if (hadSession) onSessionExpired?.call();
   }
 
   Map<String, String> _buildHeaders({required bool requiresAuth}) {
@@ -4544,11 +4834,21 @@ class ApiService {
   }
 }
 
+class _CacheProbe {
+  bool missed = false;
+}
+
 class _CachedApiResponse {
   final http.Response response;
   final DateTime storedAt;
 
-  const _CachedApiResponse({required this.response, required this.storedAt});
+  final bool restored;
+
+  const _CachedApiResponse({
+    required this.response,
+    required this.storedAt,
+    this.restored = false,
+  });
 }
 
 Map<String, dynamic> _extractPaginationMeta(Map<String, dynamic> decoded) {

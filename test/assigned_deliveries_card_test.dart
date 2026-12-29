@@ -24,16 +24,13 @@ String _formatMoney(double value) {
   return '${rounded < 0 ? '-' : ''}Rs ${buffer.toString()}';
 }
 
-String _formattedAmountDue({
+String _cardAmount({required double amountDue, required double orderAmount}) =>
+    _formatMoney(orderAmount > 0 ? orderAmount : amountDue);
+
+String? _pendingAmount({
   required double amountDue,
   required double orderAmount,
-  required String status,
-}) {
-  if (amountDue > 0) return _formatMoney(amountDue);
-  final isDelivered = status == 'delivered' || status == 'completed';
-  if (isDelivered && orderAmount > 0) return _formatMoney(orderAmount);
-  return _formatMoney(amountDue);
-}
+}) => orderAmount > 0 && amountDue > 0 ? _formatMoney(amountDue) : null;
 
 String _paymentLabel({
   required String paymentMode,
@@ -60,72 +57,20 @@ String _paymentLabel({
 // ---------------------------------------------------------------------------
 
 void main() {
-  group('formattedAmountDue', () {
-    test('in-transit: shows amountDue when > 0', () {
-      expect(
-        _formattedAmountDue(
-          amountDue: 1200,
-          orderAmount: 1200,
-          status: 'in_transit',
-        ),
-        'Rs 1,200',
-      );
+  group('card amounts', () {
+    test('partly paid: order amount and pending amount', () {
+      expect(_cardAmount(amountDue: 1285, orderAmount: 2285), 'Rs 2,285');
+      expect(_pendingAmount(amountDue: 1285, orderAmount: 2285), 'Rs 1,285');
     });
 
-    test('in-transit: shows Rs 0 when amountDue is 0 and not delivered', () {
-      expect(
-        _formattedAmountDue(
-          amountDue: 0,
-          orderAmount: 1200,
-          status: 'in_transit',
-        ),
-        'Rs 0',
-      );
+    test('fully paid: order amount only', () {
+      expect(_cardAmount(amountDue: 0, orderAmount: 308), 'Rs 308');
+      expect(_pendingAmount(amountDue: 0, orderAmount: 308), isNull);
     });
 
-    test('delivered: shows orderAmount when amountDue is 0', () {
-      // DO-1267 scenario: delivery paid, amountDue=0, orderAmount=308
-      expect(
-        _formattedAmountDue(
-          amountDue: 0,
-          orderAmount: 308,
-          status: 'delivered',
-        ),
-        'Rs 308',
-      );
-    });
-
-    test('delivered: shows amountDue when > 0 (partial payment scenario)', () {
-      expect(
-        _formattedAmountDue(
-          amountDue: 150,
-          orderAmount: 308,
-          status: 'delivered',
-        ),
-        'Rs 150',
-      );
-    });
-
-    test('delivered: shows Rs 0 when both amountDue and orderAmount are 0', () {
-      expect(
-        _formattedAmountDue(
-          amountDue: 0,
-          orderAmount: 0,
-          status: 'delivered',
-        ),
-        'Rs 0',
-      );
-    });
-
-    test('completed: falls back to orderAmount like delivered', () {
-      expect(
-        _formattedAmountDue(
-          amountDue: 0,
-          orderAmount: 500,
-          status: 'completed',
-        ),
-        'Rs 500',
-      );
+    test('no order total: amount due shown once', () {
+      expect(_cardAmount(amountDue: 150, orderAmount: 0), 'Rs 150');
+      expect(_pendingAmount(amountDue: 150, orderAmount: 0), isNull);
     });
   });
 

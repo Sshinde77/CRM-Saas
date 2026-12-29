@@ -18,6 +18,7 @@ import '../../screens/admin/sales_returns/sales_returns_screen.dart';
 import '../../screens/admin/products/products_screen.dart';
 import '../../screens/admin/categories/categories_screen.dart';
 import '../../screens/admin/attendance/attendance_screen.dart';
+import '../../screens/admin/collections/admin_collections_screen.dart';
 import '../../screens/admin/purchases/purchases_screen.dart';
 import '../../screens/admin/reports/reports_screen.dart';
 import '../../screens/admin/roles/roles_permissions_screen.dart';
@@ -118,6 +119,8 @@ class _DrawerMeta {
         return 'purchases';
       case 'Deliveries':
         return 'deliveries';
+      case 'Collections':
+        return 'delivery_collections';
       case 'Invoices':
         return 'invoices';
       case 'Expenses':
@@ -182,6 +185,7 @@ class AppDrawer extends StatefulWidget {
       _NavItem('Deliveries', Icons.local_shipping_outlined),
     ]),
     _NavSection('Finance', [
+      _NavItem('Collections', Icons.account_balance_wallet_outlined),
       _NavItem('Invoices', Icons.description_outlined),
       _NavItem('Expenses', Icons.receipt_long_outlined),
       _NavItem('Reports', Icons.bar_chart_outlined),
@@ -206,12 +210,16 @@ class _AppDrawerState extends State<AppDrawer> {
   static const Color accent = AppDrawer.accent;
   late final ApiService _apiService;
   late final Future<_DrawerMeta> _drawerMetaFuture;
+  _DrawerMeta? _savedMeta;
 
   @override
   void initState() {
     super.initState();
     _apiService = ApiService();
     _drawerMetaFuture = _loadDrawerMeta();
+    ApiService.peek(_loadDrawerMeta).then((saved) {
+      if (mounted && saved != null) setState(() => _savedMeta = saved);
+    });
   }
 
   @override
@@ -221,21 +229,25 @@ class _AppDrawerState extends State<AppDrawer> {
   }
 
   Future<_DrawerMeta> _loadDrawerMeta() async {
-    AuthMeResponse? authMe;
-    try {
-      authMe = await _apiService.fetchAuthMeDetails();
-    } catch (_) {
-      authMe = null;
+    Future<AuthMeResponse?> profile() async {
+      try {
+        return await _apiService.fetchAuthMeDetails();
+      } catch (_) {
+        return null;
+      }
     }
 
-    List<PlanModel> plans = const [];
-    try {
-      plans = await _apiService.fetchPlans();
-    } catch (_) {
-      plans = const [];
+    Future<List<PlanModel>> planList() async {
+      try {
+        return await _apiService.fetchPlans();
+      } catch (_) {
+        return const [];
+      }
     }
 
-    return _DrawerMeta(authMe: authMe, plans: plans);
+    final authMe = profile();
+    final plans = planList();
+    return _DrawerMeta(authMe: await authMe, plans: await plans);
   }
 
   void _handleTap(_NavItem item) {
@@ -331,6 +343,11 @@ class _AppDrawerState extends State<AppDrawer> {
       case 'Purchases':
         Navigator.of(context).pushReplacement(
           MaterialPageRoute(builder: (_) => const PurchasesScreen()),
+        );
+        break;
+      case 'Collections':
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(builder: (_) => const AdminCollectionsScreen()),
         );
         break;
       case 'Invoices':
@@ -614,7 +631,7 @@ class _AppDrawerState extends State<AppDrawer> {
               future: _drawerMetaFuture,
               builder: (context, snapshot) {
                 final meta =
-                    snapshot.data ?? const _DrawerMeta(authMe: null, plans: []);
+                    snapshot.data ?? _savedMeta ?? const _DrawerMeta(authMe: null, plans: []);
                 return _buildBottomArea(meta);
               },
             ),

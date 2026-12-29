@@ -1,3 +1,6 @@
+import '../../../widgets/app_image.dart';
+import '../../../widgets/live_screen.dart';
+import '../../../widgets/saved_first.dart';
 import '../../../models/list_pagination.dart';
 import '../../../widgets/list_pagination_bar.dart';
 import 'package:flutter/material.dart';
@@ -30,9 +33,14 @@ class SalesManagerStockScreen extends StatefulWidget {
       _SalesManagerStockScreenState();
 }
 
-class _SalesManagerStockScreenState extends State<SalesManagerStockScreen> {
+class _SalesManagerStockScreenState extends State<SalesManagerStockScreen>
+    with LiveScreen, SavedFirst {
+  @override
+  bool get visible => true;
+  @override
+  Future<void> reloadVisible() async => _loadStock();
+
   final _pagination = ListPagination();
-  int _listRequest = 0;
   Future<void> _changeListPage() async {
     if (_pagination.isLoading) return;
     setState(() => _pagination.isLoading = true);
@@ -103,24 +111,19 @@ class _SalesManagerStockScreenState extends State<SalesManagerStockScreen> {
     });
   }
 
-  Future<void> _loadStock() async {
-    final listRequest = ++_listRequest;
-    _pagination.filter([_searchController.text, _selectedCategoryId].join('|'));
-    setState(() {
-      _isLoading = true;
-      _errorMessage = null;
-    });
-
-    try {
-      final rows = await _apiProvider.fetchStockBoard(
+  Future<void> _loadStock() {
+    final filters = [_searchController.text, _selectedCategoryId].join('|');
+    _pagination.filter(filters);
+    final search = _searchController.text.trim();
+    final categoryId = _selectedCategoryId;
+    return loadSavedFirst(
+      view: '$filters|${_pagination.page}|${_pagination.pageSize}',
+      fetch: () => _apiProvider.fetchStockBoard(
         pagination: _pagination,
-        search: _searchController.text.trim().isEmpty
-            ? null
-            : _searchController.text.trim(),
-        categoryId: _selectedCategoryId,
-      );
-      if (!mounted || listRequest != _listRequest) return;
-      setState(() {
+        search: search.isEmpty ? null : search,
+        categoryId: categoryId,
+      ),
+      show: (rows) {
         _apiItems = rows.map(_StockItem.fromJson).toList();
         for (final item in _apiItems) {
           if (item.category.trim().isNotEmpty) {
@@ -130,16 +133,13 @@ class _SalesManagerStockScreenState extends State<SalesManagerStockScreen> {
             );
           }
         }
-        _isLoading = false;
-      });
-    } catch (error) {
-      if (!mounted || listRequest != _listRequest) return;
-      setState(() {
-        _apiItems = [];
-        _errorMessage = error.toString();
-        _isLoading = false;
-      });
-    }
+      },
+      loading: (value) => _isLoading = value,
+      failed: (error) {
+        _errorMessage = error?.toString();
+        if (error != null) _apiItems = [];
+      },
+    );
   }
 
   @override
@@ -893,8 +893,7 @@ class _StockProductImage extends StatelessWidget {
               errorBuilder: (_, _, _) => fallback,
             )
           : item.imageUrl != null
-          ? Image.network(
-              item.imageUrl!,
+          ? Image(image: appImage(item.imageUrl!),
               fit: BoxFit.contain,
               errorBuilder: (_, _, _) => fallback,
             )

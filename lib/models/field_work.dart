@@ -1,3 +1,4 @@
+import 'end_of_day_return_models.dart' show closureApprovalStatus;
 typedef FieldRow = Map<String, dynamic>;
 
 String fieldText(FieldRow row, List<String> keys, {String fallback = '—'}) {
@@ -151,6 +152,10 @@ bool stockBlocksCheckout(FieldRow? row) {
       if (nested == null) return false;
       if (nested is FieldRow) return stockBlocksCheckout(nested);
     }
+  }
+  // Submitted loads wait on an Admin/Accountant, not on the partner.
+  if (closureApprovalStatus(Map<String, dynamic>.from(row)) == 'pending') {
+    return false;
   }
   final status = fieldText(row, [
     'status',
